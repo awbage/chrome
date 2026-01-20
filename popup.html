@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tooltip Manager</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      width: 360px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+    }
+
+    .container {
+      padding: 20px;
+    }
+
+    .header {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      font-size: 20px;
+      font-weight: 600;
+      margin-bottom: 5px;
+    }
+
+    .subtitle {
+      font-size: 12px;
+      opacity: 0.9;
+    }
+
+    .card {
+      background: rgba(255, 255, 255, 0.15);
+      backdrop-filter: blur(10px);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    .status {
+      font-size: 13px;
+      text-align: center;
+      opacity: 0.9;
+      line-height: 1.5;
+    }
+
+    button {
+      width: 100%;
+      padding: 12px;
+      background: white;
+      color: #667eea;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+      transition: all 0.2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    button:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+    }
+
+    button:active {
+      transform: translateY(0);
+    }
+
+    button.active {
+      background: #fbbf24;
+      color: #78350f;
+    }
+
+    button.success {
+      background: #10b981;
+      color: white;
+    }
+
+    .footer {
+      text-align: center;
+      font-size: 11px;
+      opacity: 0.7;
+      margin-top: 16px;
+    }
+
+    .info {
+      font-size: 12px;
+      text-align: center;
+      opacity: 0.8;
+      margin-top: 12px;
+    }
+
+    /* Form styles */
+    .form-container {
+      display: none;
+    }
+
+    .form-container.visible {
+      display: block;
+    }
+
+    .form-group {
+      margin-bottom: 12px;
+    }
+
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      opacity: 0.9;
+    }
+
+    input, textarea {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      border-radius: 8px;
+      font-size: 13px;
+      font-family: inherit;
+      background: rgba(255, 255, 255, 0.95);
+      color: #1e293b;
+      transition: all 0.2s;
+    }
+
+    input:focus, textarea:focus {
+      outline: none;
+      border-color: white;
+      box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.2);
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 80px;
+      line-height: 1.5;
+    }
+
+    .selector-display {
+      font-size: 11px;
+      padding: 8px;
+      background: rgba(0, 0, 0, 0.2);
+      border-radius: 6px;
+      word-break: break-all;
+      font-family: 'Courier New', monospace;
+      margin-bottom: 4px;
+    }
+
+    .reliability {
+      font-size: 11px;
+      opacity: 0.8;
+    }
+
+    .button-group {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .button-group button {
+      flex: 1;
+    }
+
+    button.secondary {
+      background: rgba(255, 255, 255, 0.2);
+      color: white;
+    }
+
+    button.secondary:hover {
+      background: rgba(255, 255, 255, 0.3);
+    }
+
+    .initial-view, .form-view {
+      display: none;
+    }
+
+    .initial-view.visible, .form-view.visible {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>✨ Tooltip Manager</h1>
+      <p class="subtitle">Create tooltips easily</p>
+    </div>
+
+    <!-- Initial View -->
+    <div class="initial-view visible" id="initialView">
+      <div class="card">
+        <p class="status" id="statusText">
+          Click Start to open the tooltip panel on the page
+        </p>
+      </div>
+
+      <button id="addTooltipBtn">
+        <span id="btnIcon">🚀</span>
+        <span id="btnText">Start</span>
+      </button>
+
+      <p class="info" id="infoText"></p>
+    </div>
+
+    <!-- Form View -->
+    <div class="form-view" id="formView">
+      <div class="card">
+        <div class="form-group">
+          <label>Selected Element:</label>
+          <div class="selector-display" id="selectorDisplay"></div>
+          <div class="reliability" id="reliabilityDisplay"></div>
+        </div>
+
+        <div class="form-group">
+          <label for="tooltipTitle">Name:</label>
+          <input type="text" id="tooltipTitle" placeholder="Enter element name" required>
+        </div>
+
+        <div class="form-group">
+          <label for="tooltipContent">Description:</label>
+          <textarea id="tooltipContent" placeholder="Enter tooltip description" required></textarea>
+        </div>
+      </div>
+
+      <div class="button-group">
+        <button class="secondary" id="cancelBtn">
+          Cancel
+        </button>
+        <button class="success" id="saveBtn">
+          💾 Save
+        </button>
+      </div>
+    </div>
+
+    <div class="footer">
+      v1.0.0
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

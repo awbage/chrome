@@ -1,0 +1,8 @@
+.tooltip-highlight {
+  outline: 3px solid #667eea !important;
+  outline-offset: 2px !important;
+  background: rgba(102, 126, 234, 0.3) !important;
+  cursor: crosshair !important;
+  position: relative !important;
+  transition: all 0.15s ease !important;
+}
