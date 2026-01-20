@@ -2,12 +2,15 @@
   "manifest_version": 3,
   "name": "Tooltip Manager",
   "version": "1.0.0",
-  "description": "Создавайте интерактивные подсказки на любом сайте",
+  "description": "Interactive tooltips for any website",
   "permissions": [
     "activeTab",
     "storage",
     "scripting",
     "windows"
+  ],
+  "host_permissions": [
+    "https://okvtotrptpeyayououex.supabase.co/*"
   ],
   "action": {
     "default_popup": "popup.html",

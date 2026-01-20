@@ -1,19 +1,53 @@
 let isSelectionMode = false;
 let selectedElement = null;
 
+// Supabase (same as sdk / my-tooltips-app)
+const SUPABASE_URL = 'https://okvtotrptpeyayououex.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9rdnRvdHJwdHBleWF5b3VvdWV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU3OTcwMzEsImV4cCI6MjA4MTM3MzAzMX0.xCXIlbxOIU2AGsJQF755hbWVOtQNdiDWhhKNwyJs4b4';
+
 // Elements
-const initialView = document.getElementById('initialView');
+const loginView = document.getElementById('loginView');
+const startView = document.getElementById('startView');
 const formView = document.getElementById('formView');
+const codeInput = document.getElementById('codeInput');
+const loginBtn = document.getElementById('loginBtn');
+const loginError = document.getElementById('loginError');
 const btn = document.getElementById('addTooltipBtn');
 const statusText = document.getElementById('statusText');
 const infoText = document.getElementById('infoText');
 const btnIcon = document.getElementById('btnIcon');
 const btnText = document.getElementById('btnText');
 
-// Check for selected element data and selection mode on load
-chrome.storage.local.get(['selectionMode', 'activeTabId', 'selectedElementData'], async (result) => {
+async function fetchProjectByCode(code) {
+  const url = `${SUPABASE_URL}/rest/v1/projects?plugin_auth_code=eq.${encodeURIComponent(code)}&select=id,user_id,website_url,config&limit=1`;
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        'Content-Type': 'application/json',
+      },
+    });
+    if (!res.ok) return { error: 'Network error. Try again.' };
+    const data = await res.json();
+    if (!Array.isArray(data) || data.length === 0) return { error: 'Invalid code' };
+    return { project: data[0] };
+  } catch (e) {
+    return { error: 'Network error. Try again.' };
+  }
+}
+
+// Check for selected element data, project (login), and selection mode on load
+chrome.storage.local.get(['selectionMode', 'activeTabId', 'selectedElementData', 'project'], async (result) => {
   console.log('Window loaded, checking state:', result);
-  
+
+  // If already logged in (project in storage), show Start view
+  if (result.project && result.project.id) {
+    if (loginView) loginView.classList.remove('visible');
+    if (startView) startView.classList.add('visible');
+  }
+
   // Check if there's a selected element waiting
   if (result.selectedElementData && result.selectedElementData.timestamp) {
     const timeSinceSelection = Date.now() - result.selectedElementData.timestamp;
@@ -33,6 +67,8 @@ chrome.storage.local.get(['selectionMode', 'activeTabId', 'selectedElementData']
   
   if (result.selectionMode && result.activeTabId) {
     console.log('Selection mode active, initializing...');
+    if (loginView) loginView.classList.remove('visible');
+    if (startView) startView.classList.add('visible');
     isSelectionMode = true;
     btn.classList.add('active');
     btnIcon.textContent = '🎯';
@@ -40,18 +76,13 @@ chrome.storage.local.get(['selectionMode', 'activeTabId', 'selectedElementData']
     statusText.textContent = 'Hover over an element and click to select it';
     infoText.textContent = 'Press ESC to cancel';
     
-    // Ensure content script is injected
     try {
       await chrome.scripting.executeScript({
         target: { tabId: result.activeTabId },
         files: ['content.js']
       });
-      console.log('Content script injected on window load');
-      
       setTimeout(() => {
-        chrome.tabs.sendMessage(result.activeTabId, { action: 'startSelection' }).then(() => {
-          console.log('Selection started from window load');
-        }).catch(err => {
+        chrome.tabs.sendMessage(result.activeTabId, { action: 'startSelection' }).then(() => {}).catch(err => {
           console.error('Error starting selection:', err);
         });
       }, 200);
@@ -59,6 +90,29 @@ chrome.storage.local.get(['selectionMode', 'activeTabId', 'selectedElementData']
       console.error('Error injecting script:', error);
     }
   }
+});
+
+// Login: fetch project by plugin_auth_code, save and show Start view
+loginBtn.addEventListener('click', async () => {
+  const code = (codeInput && codeInput.value) ? codeInput.value.trim() : '';
+  if (!code) {
+    if (loginError) { loginError.textContent = 'Enter the code'; loginError.style.display = 'block'; }
+    return;
+  }
+  if (loginError) { loginError.textContent = ''; loginError.style.display = 'none'; }
+  loginBtn.disabled = true;
+  loginBtn.textContent = 'Logging in...';
+  const { project, error } = await fetchProjectByCode(code);
+  loginBtn.disabled = false;
+  loginBtn.textContent = 'Login';
+  if (error) {
+    if (loginError) { loginError.textContent = error; loginError.style.display = 'block'; }
+    return;
+  }
+  chrome.storage.local.set({ project });
+  if (codeInput) codeInput.value = '';
+  if (loginView) loginView.classList.remove('visible');
+  if (startView) startView.classList.add('visible');
 });
 
 // Also poll for selected element data periodically
@@ -161,8 +215,7 @@ function showForm() {
   console.log('showForm called with:', selectedElement);
   isSelectionMode = false;
   
-  // Hide initial view, show form
-  if (initialView) initialView.classList.remove('visible');
+  if (startView) startView.classList.remove('visible');
   if (formView) {
     formView.classList.remove('visible');
     formView.classList.add('visible');
@@ -204,9 +257,8 @@ function resetToInitial() {
   isSelectionMode = false;
   selectedElement = null;
   
-  // Show initial view, hide form
-  initialView.classList.add('visible');
-  formView.classList.remove('visible');
+  if (startView) startView.classList.add('visible');
+  if (formView) formView.classList.remove('visible');
   
   // Reset button state
   btn.classList.remove('active');

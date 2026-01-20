@@ -183,13 +183,29 @@
       background: rgba(255, 255, 255, 0.3);
     }
 
-    .initial-view, .form-view {
+    .login-view, .start-view, .form-view {
       display: none;
     }
 
-    .initial-view.visible, .form-view.visible {
+    .login-view.visible, .start-view.visible, .form-view.visible {
       display: block;
     }
+
+    .login-view .form-group { margin-bottom: 0; }
+    .login-view .form-group + button { margin-top: 12px; }
+    .login-hint {
+      font-size: 12px;
+      opacity: 0.85;
+      margin-top: 8px;
+      text-align: center;
+    }
+    .login-error {
+      font-size: 12px;
+      color: #fecaca;
+      margin-top: 8px;
+      text-align: center;
+    }
+    button:disabled { opacity: 0.7; cursor: not-allowed; transform: none; }
   </style>
 </head>
 <body>
@@ -199,8 +215,21 @@
       <p class="subtitle">Create tooltips easily</p>
     </div>
 
-    <!-- Initial View -->
-    <div class="initial-view visible" id="initialView">
+    <!-- Login View -->
+    <div class="login-view visible" id="loginView">
+      <div class="card">
+        <div class="form-group">
+          <label for="codeInput">Code</label>
+          <input type="text" id="codeInput" placeholder="Paste code from admin panel" autocomplete="off">
+        </div>
+        <p class="login-error" id="loginError" style="display:none;"></p>
+        <button id="loginBtn">Login</button>
+        <p class="login-hint">Get your code from the admin panel</p>
+      </div>
+    </div>
+
+    <!-- Start View (after login) -->
+    <div class="start-view" id="startView">
       <div class="card">
         <p class="status" id="statusText">
           Click Start to open the tooltip panel on the page
