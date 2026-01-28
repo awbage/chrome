@@ -802,22 +802,49 @@ if (window.tooltipExtensionLoaded) {
         function doRender(cfg) {
           var pages = normalizeConfig(cfg != null ? cfg : []);
           var matchingPage = findMatchingPage(pages, pathname);
-          var tooltips = (matchingPage && Array.isArray(matchingPage.tooltips)) ? matchingPage.tooltips : [];
-          var listHtml = '';
-          if (tooltips.length) {
-            listHtml = '<div class="tooltip-existing-section">' +
-              '<div class="tooltip-existing-title" id="tooltipExistingTitle">' +
-              '<span class="tooltip-count-label">' + tooltips.length + ' tooltip(s)</span>' +
-              '<span class="tooltip-toggle-arrow" id="tooltipToggleArrow">▼</span>' +
-              '</div>' +
-              '<div class="tooltip-existing-list" id="tooltipExistingList">' +
-              tooltips.map(function (t) {
+          var page = matchingPage || { path: pathname, tooltips: [], banners: [] };
+          var tooltips = (page && Array.isArray(page.tooltips)) ? page.tooltips : [];
+          var banners = (page && Array.isArray(page.banners)) ? page.banners : [];
+
+          // Render all array fields from config (tooltips, banners, and future arrays)
+          var allCollections = [];
+          try {
+            Object.keys(page || {}).forEach(function (k) {
+              if (Array.isArray(page[k])) {
+                allCollections.push({ key: k, items: page[k] });
+              }
+            });
+          } catch (e) {}
+
+          // Stable order: known first, then the rest
+          var preferred = ['tooltips', 'banners'];
+          allCollections.sort(function (a, b) {
+            var ia = preferred.indexOf(a.key);
+            var ib = preferred.indexOf(b.key);
+            if (ia === -1 && ib === -1) return (a.key < b.key ? -1 : 1);
+            if (ia === -1) return 1;
+            if (ib === -1) return -1;
+            return ia - ib;
+          });
+
+          var listHtml = allCollections.map(function (col) {
+            var key = col.key;
+            var items = col.items || [];
+            var label = key === 'tooltips' ? 'tooltip(s)' : (key === 'banners' ? 'banner(s)' : (key + '(s)'));
+            var sectionId = 'cfgSection_' + key;
+            var listId = 'cfgList_' + key;
+            var arrowId = 'cfgArrow_' + key;
+            var titleId = 'cfgTitle_' + key;
+
+            var inner = '';
+            if (key === 'tooltips') {
+              inner = items.map(function (t) {
                 var sel = (t.selector || '').slice(0, 45);
                 if ((t.selector || '').length > 45) sel += '\u2026';
                 var cnt = (t.content || '').slice(0, 50);
                 if ((t.content || '').length > 50) cnt += '\u2026';
                 return (
-                  '<div class="tooltip-existing-item" data-tooltip-id="' + esc(t.id) + '">' +
+                  '<div class="tooltip-existing-item" data-item-type="tooltips" data-item-id="' + esc(t.id) + '">' +
                     '<div class="tooltip-existing-main">' +
                       '<span class="tooltip-existing-selector" title="' + esc(t.selector || '') + '">' + esc(sel) + '</span>' +
                       '<span class="tooltip-existing-content" title="' + esc(t.content || '') + '">' + esc(cnt) + '</span>' +
@@ -829,13 +856,64 @@ if (window.tooltipExtensionLoaded) {
                     '</div>' +
                   '</div>'
                 );
-              }).join('') +
-              '</div></div>';
-          } else {
-            listHtml = '<div class="tooltip-existing-section">' +
-              '<div class="tooltip-existing-title tooltip-existing-title-empty">' +
-              '<span class="tooltip-count-label">0 tooltip(s)</span>' +
-              '</div>' +
+              }).join('');
+            } else if (key === 'banners') {
+              inner = items.map(function (b) {
+                var ttl = (b.title || '').slice(0, 45);
+                if ((b.title || '').length > 45) ttl += '\u2026';
+                var msg = (b.message || '').slice(0, 50);
+                if ((b.message || '').length > 50) msg += '\u2026';
+                return (
+                  '<div class="tooltip-existing-item" data-item-type="banners" data-item-id="' + esc(b.id) + '">' +
+                    '<div class="tooltip-existing-main">' +
+                      '<span class="tooltip-existing-selector" title="' + esc(b.title || '') + '">' + esc(ttl || 'Untitled') + '</span>' +
+                      '<span class="tooltip-existing-content" title="' + esc(b.message || '') + '">' + esc(msg) + '</span>' +
+                    '</div>' +
+                    '<div class="tooltip-existing-right">' +
+                      '<span class="tooltip-existing-placement">' + esc((b.theme || 'dark')) + '</span>' +
+                      '<button type="button" class="tooltip-edit-btn" data-item-type="banners">Edit</button>' +
+                      '<button type="button" class="tooltip-delete-btn" data-item-type="banners">Delete</button>' +
+                    '</div>' +
+                  '</div>'
+                );
+              }).join('');
+            } else {
+              // Future: show basic list preview without edit yet
+              inner = items.map(function (x) {
+                var txt = '';
+                try { txt = JSON.stringify(x); } catch (e) { txt = String(x); }
+                if (txt.length > 90) txt = txt.slice(0, 90) + '\u2026';
+                return (
+                  '<div class="tooltip-existing-item" data-item-type="' + esc(key) + '">' +
+                    '<div class="tooltip-existing-main">' +
+                      '<span class="tooltip-existing-selector">' + esc(key) + '</span>' +
+                      '<span class="tooltip-existing-content" title="' + esc(txt) + '">' + esc(txt) + '</span>' +
+                    '</div>' +
+                    '<div class="tooltip-existing-right">' +
+                      '<span class="tooltip-existing-placement">—</span>' +
+                    '</div>' +
+                  '</div>'
+                );
+              }).join('');
+            }
+
+            return (
+              '<div class="tooltip-existing-section" id="' + esc(sectionId) + '">' +
+                '<div class="tooltip-existing-title' + (items.length ? '' : ' tooltip-existing-title-empty') + '" id="' + esc(titleId) + '" data-list-id="' + esc(listId) + '" data-arrow-id="' + esc(arrowId) + '">' +
+                  '<span class="tooltip-count-label">' + items.length + ' ' + esc(label) + '</span>' +
+                  (items.length ? '<span class="tooltip-toggle-arrow" id="' + esc(arrowId) + '">▼</span>' : '') +
+                '</div>' +
+                (items.length ? '<div class="tooltip-existing-list" id="' + esc(listId) + '">' + inner + '</div>' : '') +
+              '</div>'
+            );
+          }).join('');
+
+          if (!listHtml) {
+            listHtml =
+              '<div class="tooltip-existing-section">' +
+                '<div class="tooltip-existing-title tooltip-existing-title-empty">' +
+                  '<span class="tooltip-count-label">No items yet</span>' +
+                '</div>' +
               '</div>';
           }
           body.innerHTML = listHtml +
@@ -889,22 +967,34 @@ if (window.tooltipExtensionLoaded) {
             });
           });
 
-          // Toggle tooltip list
-          var toggleArrow = body.querySelector('#tooltipToggleArrow');
-          var tooltipList = body.querySelector('#tooltipExistingList');
-          var existingTitle = body.querySelector('#tooltipExistingTitle');
-          if (toggleArrow && tooltipList && existingTitle) {
-            existingTitle.style.cursor = 'pointer';
-            existingTitle.addEventListener('click', function () {
-              tooltipList.classList.toggle('tooltip-list-expanded');
-              toggleArrow.textContent = tooltipList.classList.contains('tooltip-list-expanded') ? '▲' : '▼';
+          // Toggle any section list (tooltips, banners, future arrays)
+          body.querySelectorAll('.tooltip-existing-title').forEach(function (titleEl) {
+            var listId = titleEl.getAttribute('data-list-id');
+            var arrowId = titleEl.getAttribute('data-arrow-id');
+            if (!listId || !arrowId) return;
+            var listEl = body.querySelector('#' + CSS.escape(listId));
+            var arrowEl = body.querySelector('#' + CSS.escape(arrowId));
+            if (!listEl || !arrowEl) return;
+            titleEl.style.cursor = 'pointer';
+            titleEl.addEventListener('click', function () {
+              listEl.classList.toggle('tooltip-list-expanded');
+              arrowEl.textContent = listEl.classList.contains('tooltip-list-expanded') ? '▲' : '▼';
             });
-          }
+          });
 
           body.querySelectorAll('.tooltip-edit-btn').forEach(function (btn) {
             btn.addEventListener('click', function () {
               var item = btn.closest('.tooltip-existing-item');
-              var tid = item && item.getAttribute('data-tooltip-id');
+              var tid = item && (item.getAttribute('data-item-id') || item.getAttribute('data-tooltip-id'));
+              var itemType = (btn.getAttribute('data-item-type') || (item && item.getAttribute('data-item-type')) || 'tooltips');
+              if (itemType === 'banners') {
+                var b = banners.filter(function (x) { return String(x.id || '') === String(tid || ''); })[0];
+                if (!b) return;
+                body.querySelectorAll('.tooltip-existing-item').forEach(function (el) { el.classList.remove('tooltip-item-selected'); });
+                if (item) item.classList.add('tooltip-item-selected');
+                openBannerEditPanel(b, tid, item);
+                return;
+              }
               var t = tooltips.filter(function (x) { return String(x.id || '') === String(tid || ''); })[0];
               if (!t) return;
               
@@ -922,7 +1012,23 @@ if (window.tooltipExtensionLoaded) {
           body.querySelectorAll('.tooltip-delete-btn').forEach(function (btn) {
             btn.addEventListener('click', function () {
               var item = btn.closest('.tooltip-existing-item');
-              var tid = item && item.getAttribute('data-tooltip-id');
+              var tid = item && (item.getAttribute('data-item-id') || item.getAttribute('data-tooltip-id'));
+              var itemType = (btn.getAttribute('data-item-type') || (item && item.getAttribute('data-item-type')) || 'tooltips');
+              if (itemType === 'banners') {
+                if (!tid || !confirm('Delete this banner?')) return;
+                chrome.storage.local.get(['project'], function (r2) {
+                  var proj = r2 && r2.project;
+                  if (!proj) return;
+                  fetchProjectConfig(proj.id).then(function (c) {
+                    var pgs = normalizeConfig(c != null ? c : []);
+                    var mp = findMatchingPage(pgs, pathname);
+                    if (!mp || !Array.isArray(mp.banners)) return;
+                    mp.banners = mp.banners.filter(function (x) { return String(x.id || '') !== String(tid || ''); });
+                    patchProjectConfig(proj.id, pgs).then(function () { refreshPanelInitial(); }).catch(function () { refreshPanelInitial(); });
+                  }).catch(function () { refreshPanelInitial(); });
+                });
+                return;
+              }
               if (!tid || !confirm('Delete this tooltip?')) return;
               chrome.storage.local.get(['project'], function (r2) {
                 var proj = r2 && r2.project;
@@ -2798,5 +2904,131 @@ if (window.tooltipExtensionLoaded) {
       setTimeout(function () {
         if (titleInput) titleInput.focus();
       }, 80);
+    }
+
+    function openBannerEditPanel(banner, bannerId, anchorEl) {
+      // Reuse banner create panel UI but prefill and save as update
+      closeEditSidebar();
+      removeBannerPreview();
+
+      banner = banner || {};
+      var panel = document.createElement('div');
+      panel.className = 'tooltip-edit-floating-panel';
+      panel.innerHTML =
+        '<div class="tooltip-edit-floating-header">' +
+          '<span>Edit banner</span>' +
+          '<button type="button" class="tooltip-edit-floating-close" id="tooltipBannerEditClose">×</button>' +
+        '</div>' +
+        '<form class="tooltip-edit-form" id="tooltipBannerEditForm">' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Title</label>' +
+            '<input type="text" class="tooltip-banner-title-input" placeholder="e.g. New feature">' +
+          '</div>' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Message</label>' +
+            '<textarea class="tooltip-banner-message-input" placeholder="Short message for the banner"></textarea>' +
+          '</div>' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Theme</label>' +
+            '<div class="tooltip-theme-selector">' +
+              '<span class="tooltip-theme-label">Dark</span>' +
+              '<label class="tooltip-theme-toggle">' +
+                '<input type="checkbox" class="tooltip-banner-theme" id="tooltipBannerEditThemeToggle">' +
+                '<span class="tooltip-theme-toggle-slider"></span>' +
+              '</label>' +
+              '<span class="tooltip-theme-label">Light</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="tooltip-edit-form-actions">' +
+            '<button type="button" class="tooltip-edit-btn-cancel" id="tooltipBannerEditCancel">Cancel</button>' +
+            '<button type="button" class="tooltip-edit-btn-save" id="tooltipBannerEditSave">💾 Save</button>' +
+          '</div>' +
+        '</form>';
+
+      document.body.appendChild(panel);
+
+      // Position near anchor
+      var anchor = anchorEl || (bottomPanel && bottomPanel.querySelector('#tooltipPanelBody')) || bottomPanel;
+      if (anchor) {
+        var rect = anchor.getBoundingClientRect();
+        var panelRect = panel.getBoundingClientRect();
+        var gap = 16;
+        var baseLeft = rect.left;
+        var baseTop = rect.top - panelRect.height - gap;
+        var viewportWidth = document.documentElement.clientWidth;
+        var viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+        if (baseLeft + panelRect.width > viewportWidth - gap) baseLeft = viewportWidth - gap - panelRect.width;
+        if (baseLeft < gap) baseLeft = gap;
+        if (baseTop < gap) baseTop = rect.bottom + gap;
+        var maxTop = viewportHeight - gap - panelRect.height;
+        if (baseTop > maxTop) baseTop = maxTop;
+        panel.style.left = baseLeft + 'px';
+        panel.style.top = baseTop + 'px';
+      }
+
+      requestAnimationFrame(function () { panel.classList.add('active'); });
+
+      var titleInput = panel.querySelector('.tooltip-banner-title-input');
+      var msgInput = panel.querySelector('.tooltip-banner-message-input');
+      var themeToggle = panel.querySelector('#tooltipBannerEditThemeToggle');
+
+      if (titleInput) titleInput.value = banner.title || '';
+      if (msgInput) msgInput.value = banner.message || '';
+      if (themeToggle) themeToggle.checked = (banner.theme || 'dark') === 'light';
+
+      var sync = function () {
+        var theme = (themeToggle && themeToggle.checked) ? 'light' : 'dark';
+        updateBannerPreview(titleInput ? titleInput.value : '', msgInput ? msgInput.value : '', theme);
+      };
+      if (titleInput) titleInput.addEventListener('input', sync);
+      if (msgInput) msgInput.addEventListener('input', sync);
+      if (themeToggle) themeToggle.addEventListener('change', sync);
+      sync();
+
+      var cleanup = function () {
+        removeBannerPreview();
+        closeEditSidebar();
+      };
+      var closeBtn = panel.querySelector('#tooltipBannerEditClose');
+      var cancelBtn = panel.querySelector('#tooltipBannerEditCancel');
+      if (closeBtn) closeBtn.addEventListener('click', cleanup);
+      if (cancelBtn) cancelBtn.addEventListener('click', cleanup);
+
+      var saveBtn = panel.querySelector('#tooltipBannerEditSave');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', function () {
+          var title = (titleInput && titleInput.value || '').trim();
+          var message = (msgInput && msgInput.value || '').trim();
+          var theme = (themeToggle && themeToggle.checked) ? 'light' : 'dark';
+
+          if (!title) { alert('Please enter banner title'); if (titleInput) titleInput.focus(); return; }
+          if (!message) { alert('Please enter banner message'); if (msgInput) msgInput.focus(); return; }
+
+          chrome.storage.local.get(['project'], function (r) {
+            var project = r && r.project;
+            if (!project || !project.id) { alert('Not logged in. Please log in via the extension popup.'); return; }
+            var pathname = window.location.pathname || '/';
+            fetchProjectConfig(project.id).then(function (cfg) {
+              var pages = normalizeConfig(cfg != null ? cfg : []);
+              var mp = findMatchingPage(pages, pathname);
+              if (!mp) return;
+              if (!Array.isArray(mp.banners)) mp.banners = [];
+              var idx = mp.banners.findIndex(function (x) { return String(x.id || '') === String(bannerId || ''); });
+              if (idx < 0) return;
+              mp.banners = mp.banners.slice();
+              mp.banners[idx] = Object.assign({}, mp.banners[idx], { title: title, message: message, theme: theme });
+              patchProjectConfig(project.id, pages).then(function () {
+                saveBtn.textContent = '✅ Saved!';
+                setTimeout(function () {
+                  cleanup();
+                  refreshPanelInitial();
+                }, 800);
+              }).catch(function () { alert('Failed to save. Try again.'); });
+            }).catch(function () { alert('Failed to load config. Try again.'); });
+          });
+        });
+      }
+
+      setTimeout(function () { if (titleInput) titleInput.focus(); }, 80);
     }
   }
