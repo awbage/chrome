@@ -453,12 +453,19 @@ if (window.tooltipExtensionLoaded) {
       livePreviewTooltip = null;
     }
 
-    function ensurePreviewTooltipElement() {
-      if (livePreviewTooltip) return livePreviewTooltip;
+    function ensurePreviewTooltipElement(theme) {
+      theme = theme || 'dark';
+      
+      if (livePreviewTooltip) {
+        // Update theme if tooltip already exists
+        applyPreviewTheme(livePreviewTooltip, theme);
+        return livePreviewTooltip;
+      }
 
       const tooltip = document.createElement('div');
       // Use same structure & classes as SDK
       tooltip.className = 'modern-tooltip';
+      tooltip.setAttribute('data-theme', theme);
       Object.assign(tooltip.style, {
         position: 'absolute',
         zIndex: '2147483647',
@@ -476,43 +483,136 @@ if (window.tooltipExtensionLoaded) {
       arrow.className = 'tooltip-preview-arrow';
       tooltip.appendChild(arrow);
 
-      // Base styles for preview bubble (close to SDK look, but safe)
-      Object.assign(tooltip.style, {
-        background: 'radial-gradient(circle at 0% 0%, rgba(56, 189, 248, 0.12), transparent 40%), radial-gradient(circle at 100% 0%, rgba(129, 140, 248, 0.20), transparent 45%), radial-gradient(circle at 50% 120%, rgba(236, 72, 153, 0.16), transparent 50%), rgba(15, 23, 42, 0.95)',
-        borderRadius: '16px',
-        boxShadow: '0 24px 60px rgba(15,23,42,0.6)'
-      });
-      Object.assign(content.style, {
-        padding: '14px 18px',
-        color: '#e5e7eb',
-        fontFamily: 'system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
-        fontSize: '13px',
-        lineHeight: '1.55'
-      });
-      // Arrow всегда того же цвета, что и пузырь, чтобы смотреться единым целым
-      Object.assign(arrow.style, {
-        position: 'absolute',
-        width: '10px',
-        height: '10px',
-        background: 'rgba(15, 23, 42, 0.95)',
-        boxShadow: 'none',
-        borderRadius: '0'
-      });
+      // Apply theme styles
+      applyPreviewTheme(tooltip, theme);
 
       document.body.appendChild(tooltip);
       livePreviewTooltip = tooltip;
       return tooltip;
     }
 
+    function applyPreviewTheme(tooltip, theme) {
+      if (!tooltip) return;
+      
+      theme = theme || 'dark';
+      tooltip.setAttribute('data-theme', theme);
+      
+      const content = tooltip.querySelector('.tooltip-content');
+      const arrow = tooltip.querySelector('.tooltip-preview-arrow');
+      
+      if (theme === 'light') {
+        // Light theme styles
+        Object.assign(tooltip.style, {
+          background: 'transparent',
+          borderRadius: '16px',
+          boxShadow: '0 24px 60px rgba(0,0,0,0.15)'
+        });
+        Object.assign(content.style, {
+          padding: '14px 18px',
+          background: 'radial-gradient(circle at 0% 0%, rgba(99, 102, 241, 0.08), transparent 40%), radial-gradient(circle at 100% 0%, rgba(139, 92, 246, 0.12), transparent 45%), radial-gradient(circle at 50% 120%, rgba(236, 72, 153, 0.10), transparent 50%), rgba(255, 255, 255, 0.98)',
+          backdropFilter: 'blur(26px)',
+          WebkitBackdropFilter: 'blur(26px)',
+          boxShadow: '0 24px 60px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(203, 213, 225, 0.5)',
+          color: '#111827',
+          fontFamily: 'system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
+          fontSize: '13px',
+          lineHeight: '1.55',
+          borderRadius: '16px'
+        });
+        // Apply dark colors to formatted text in light theme
+        const strongElements = content.querySelectorAll('strong');
+        strongElements.forEach(el => {
+          el.style.color = '#020617';
+          el.style.fontWeight = '600';
+        });
+        const emElements = content.querySelectorAll('em');
+        emElements.forEach(el => {
+          el.style.color = '#111827';
+          el.style.fontStyle = 'italic';
+        });
+        const hElements = content.querySelectorAll('h1, h2, h3');
+        hElements.forEach(el => {
+          el.style.color = '#020617';
+        });
+        if (arrow) {
+          Object.assign(arrow.style, {
+            position: 'absolute',
+            width: '10px',
+            height: '10px',
+            background: 'rgba(255, 255, 255, 0.98)',
+            boxShadow: '0 0 0 1px rgba(203, 213, 225, 0.5)',
+            borderRadius: '0'
+          });
+        }
+      } else {
+        // Dark theme styles (default)
+        Object.assign(tooltip.style, {
+          background: 'transparent',
+          borderRadius: '16px',
+          boxShadow: '0 24px 60px rgba(15,23,42,0.6)'
+        });
+        Object.assign(content.style, {
+          padding: '14px 18px',
+          background: 'radial-gradient(circle at 0% 0%, rgba(56, 189, 248, 0.12), transparent 40%), radial-gradient(circle at 100% 0%, rgba(129, 140, 248, 0.20), transparent 45%), radial-gradient(circle at 50% 120%, rgba(236, 72, 153, 0.16), transparent 50%), rgba(15, 23, 42, 0.95)',
+          backdropFilter: 'blur(26px)',
+          WebkitBackdropFilter: 'blur(26px)',
+          boxShadow: '0 24px 60px rgba(15, 23, 42, 0.6), 0 0 0 1px rgba(148, 163, 184, 0.24)',
+          color: '#e5e7eb',
+          fontFamily: 'system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
+          fontSize: '13px',
+          lineHeight: '1.55',
+          borderRadius: '16px'
+        });
+        // Reset formatted text colors for dark theme
+        const strongElements = content.querySelectorAll('strong');
+        strongElements.forEach(el => {
+          el.style.color = '#f9fafb';
+          el.style.fontWeight = '600';
+        });
+        const emElements = content.querySelectorAll('em');
+        emElements.forEach(el => {
+          el.style.color = '#a5b4fc';
+          el.style.fontStyle = 'italic';
+        });
+        const hElements = content.querySelectorAll('h1, h2, h3');
+        hElements.forEach(el => {
+          el.style.color = '#f9fafb';
+        });
+        if (arrow) {
+          Object.assign(arrow.style, {
+            position: 'absolute',
+            width: '10px',
+            height: '10px',
+            background: 'rgba(15, 23, 42, 0.95)',
+            boxShadow: 'none',
+            borderRadius: '0'
+          });
+        }
+      }
+    }
+
     function updatePreviewTooltipContent(text) {
       if (!livePreviewTooltip) return;
       const content = livePreviewTooltip.querySelector('.tooltip-content');
       if (!content) return;
-      // Simple formatting: line breaks -> <br>, **bold**, *italic*
-      let html = (text || '').replace(/\n/g, '<br>');
-      html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-      html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
+      // Use same parsing logic as SDK
+      let html = (text || '')
+        // Headers (must be before bold/italic to avoid conflicts)
+        .replace(/^### (.+)$/gm, '<h3 style="font-size: 15px; font-weight: 600; margin: 0 0 8px 0; color: inherit;">$1</h3>')
+        .replace(/^## (.+)$/gm, '<h2 style="font-size: 17px; font-weight: 600; margin: 0 0 8px 0; color: inherit;">$1</h2>')
+        .replace(/^# (.+)$/gm, '<h1 style="font-size: 19px; font-weight: 600; margin: 0 0 8px 0; color: inherit;">$1</h1>')
+        // Line breaks
+        .replace(/\n/g, '<br>')
+        // Bold
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/__(.+?)__/g, '<strong>$1</strong>')
+        // Italic
+        .replace(/\*(.+?)\*/g, '<em>$1</em>')
+        .replace(/_(.+?)_/g, '<em>$1</em>');
       content.innerHTML = html || '<span style="opacity:0.7;">Preview will appear here…</span>';
+      // Reapply theme to ensure formatted text has correct colors
+      const theme = livePreviewTooltip.getAttribute('data-theme') || 'dark';
+      applyPreviewTheme(livePreviewTooltip, theme);
     }
 
     function positionPreviewTooltip(targetElement, placement) {
@@ -601,9 +701,9 @@ if (window.tooltipExtensionLoaded) {
       }
     }
 
-    function updateLivePreview(targetElement, text, placement) {
+    function updateLivePreview(targetElement, text, placement, theme) {
       if (!targetElement) return;
-      ensurePreviewTooltipElement();
+      ensurePreviewTooltipElement(theme || 'dark');
       updatePreviewTooltipContent(text);
       positionPreviewTooltip(targetElement, placement);
     }
@@ -1385,6 +1485,97 @@ if (window.tooltipExtensionLoaded) {
           min-height: 72px !important;
           resize: vertical !important;
         }
+        .tooltip-edit-floating-panel .tooltip-theme-selector {
+          display: flex !important;
+          align-items: center !important;
+          gap: 10px !important;
+          margin-top: 4px !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-theme-label {
+          font-size: 12px !important;
+          color: #0f172a !important;
+          font-weight: 500 !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-theme-toggle {
+          position: relative !important;
+          display: inline-block !important;
+          width: 44px !important;
+          height: 22px !important;
+          cursor: pointer !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-theme-toggle input {
+          opacity: 0 !important;
+          width: 0 !important;
+          height: 0 !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-theme-toggle-slider {
+          position: absolute !important;
+          top: 0 !important;
+          left: 0 !important;
+          right: 0 !important;
+          bottom: 0 !important;
+          background-color: rgba(55, 65, 81, 0.8) !important;
+          border-radius: 22px !important;
+          transition: 0.3s ease !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-theme-toggle-slider:before {
+          content: '' !important;
+          position: absolute !important;
+          height: 18px !important;
+          width: 18px !important;
+          left: 2px !important;
+          bottom: 2px !important;
+          background-color: white !important;
+          border-radius: 50% !important;
+          transition: 0.3s ease !important;
+          box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2) !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-theme-toggle input:checked + .tooltip-theme-toggle-slider {
+          background-color: rgba(99, 102, 241, 0.8) !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-theme-toggle input:checked + .tooltip-theme-toggle-slider:before {
+          transform: translateX(22px) !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-format-toolbar {
+          display: flex !important;
+          gap: 4px !important;
+          margin-bottom: 6px !important;
+          padding: 4px !important;
+          background: rgba(249, 250, 251, 0.8) !important;
+          border-radius: 6px !important;
+          border: 1px solid rgba(209, 213, 219, 0.5) !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-format-btn {
+          background: transparent !important;
+          border: none !important;
+          color: #374151 !important;
+          cursor: pointer !important;
+          padding: 4px 10px !important;
+          border-radius: 4px !important;
+          font-size: 11px !important;
+          font-weight: 500 !important;
+          transition: background 0.2s ease !important;
+          display: flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          min-width: auto !important;
+          height: 24px !important;
+          white-space: nowrap !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-format-btn:hover {
+          background: rgba(243, 244, 246, 0.8) !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-format-btn:active {
+          background: rgba(99, 102, 241, 0.2) !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-format-btn strong {
+          font-weight: 700 !important;
+          color: inherit !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-format-btn em {
+          font-style: italic !important;
+          color: inherit !important;
+        }
         .tooltip-edit-form-actions {
           display: flex !important;
           justify-content: flex-end !important;
@@ -1480,6 +1671,7 @@ if (window.tooltipExtensionLoaded) {
   
       inlineEditor = document.createElement('div');
       inlineEditor.className = 'tooltip-inline-editor';
+      inlineEditor.setAttribute('data-theme', 'dark'); // Default theme
       inlineEditor.innerHTML = `
         <div class="tooltip-inline-header">
           <span>Tooltip for element</span>
@@ -1493,7 +1685,29 @@ if (window.tooltipExtensionLoaded) {
           </div>
           <div class="tooltip-inline-group">
             <label for="tooltipInlineContent">Content</label>
+            <div class="tooltip-format-toolbar">
+              <button type="button" class="tooltip-format-btn" data-format="bold" title="Bold">
+                <strong>Bold</strong>
+              </button>
+              <button type="button" class="tooltip-format-btn" data-format="italic" title="Italic">
+                <em>Italic</em>
+              </button>
+              <button type="button" class="tooltip-format-btn" data-format="heading" title="Heading">
+                H1
+              </button>
+            </div>
             <textarea id="tooltipInlineContent" placeholder="Enter tooltip content"></textarea>
+          </div>
+          <div class="tooltip-inline-group">
+            <label>Theme</label>
+            <div class="tooltip-theme-selector">
+              <span class="tooltip-theme-label">Dark</span>
+              <label class="tooltip-theme-toggle">
+                <input type="checkbox" id="tooltipThemeToggle">
+                <span class="tooltip-theme-toggle-slider"></span>
+              </label>
+              <span class="tooltip-theme-label">Light</span>
+            </div>
           </div>
           <div class="tooltip-inline-group">
             <label for="tooltipInlinePlacement">Placement</label>
@@ -1599,9 +1813,121 @@ if (window.tooltipExtensionLoaded) {
             padding: 6px 8px !important;
             font-family: inherit !important;
           }
+          .tooltip-format-toolbar {
+            display: flex !important;
+            gap: 4px !important;
+            margin-bottom: 6px !important;
+            padding: 4px !important;
+            background: rgba(15, 23, 42, 0.5) !important;
+            border-radius: 6px !important;
+            border: 1px solid rgba(55, 65, 81, 0.5) !important;
+          }
+          .tooltip-format-btn {
+            background: transparent !important;
+            border: none !important;
+            color: #e5e7eb !important;
+            cursor: pointer !important;
+            padding: 4px 10px !important;
+            border-radius: 4px !important;
+            font-size: 11px !important;
+            font-weight: 500 !important;
+            transition: background 0.2s ease !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            min-width: auto !important;
+            height: 24px !important;
+            white-space: nowrap !important;
+          }
+          .tooltip-format-btn:hover {
+            background: rgba(55, 65, 81, 0.6) !important;
+          }
+          .tooltip-format-btn:active {
+            background: rgba(79, 70, 229, 0.4) !important;
+          }
+          .tooltip-format-btn strong {
+            font-weight: 700 !important;
+            color: inherit !important;
+          }
+          .tooltip-format-btn em {
+            font-style: italic !important;
+            color: inherit !important;
+          }
+          /* Light theme styles for format buttons */
+          .tooltip-inline-editor[data-theme="light"] .tooltip-format-toolbar {
+            background: rgba(249, 250, 251, 0.8) !important;
+            border-color: rgba(209, 213, 219, 0.5) !important;
+          }
+          .tooltip-inline-editor[data-theme="light"] .tooltip-format-btn {
+            color: #111827 !important;
+          }
+          .tooltip-inline-editor[data-theme="light"] .tooltip-format-btn strong {
+            color: #020617 !important;
+            font-weight: 700 !important;
+          }
+          .tooltip-inline-editor[data-theme="light"] .tooltip-format-btn em {
+            color: #111827 !important;
+          }
+          .tooltip-inline-editor[data-theme="light"] .tooltip-format-btn:hover {
+            background: rgba(243, 244, 246, 0.8) !important;
+          }
+          .tooltip-inline-editor[data-theme="light"] .tooltip-format-btn:active {
+            background: rgba(99, 102, 241, 0.2) !important;
+          }
           .tooltip-inline-group textarea {
             resize: vertical !important;
             min-height: 60px !important;
+          }
+          .tooltip-theme-selector {
+            display: flex !important;
+            align-items: center !important;
+            gap: 10px !important;
+            margin-top: 4px !important;
+          }
+          .tooltip-theme-label {
+            font-size: 12px !important;
+            color: #e5e7eb !important;
+            font-weight: 500 !important;
+          }
+          .tooltip-theme-toggle {
+            position: relative !important;
+            display: inline-block !important;
+            width: 44px !important;
+            height: 22px !important;
+            cursor: pointer !important;
+          }
+          .tooltip-theme-toggle input {
+            opacity: 0 !important;
+            width: 0 !important;
+            height: 0 !important;
+          }
+          .tooltip-theme-toggle-slider {
+            position: absolute !important;
+            top: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            bottom: 0 !important;
+            background-color: rgba(55, 65, 81, 0.8) !important;
+            border-radius: 22px !important;
+            transition: 0.3s ease !important;
+          }
+          .tooltip-theme-toggle-slider:before {
+            content: '' !important;
+            position: absolute !important;
+            height: 18px !important;
+            width: 18px !important;
+            left: 2px !important;
+            bottom: 2px !important;
+            background-color: white !important;
+            border-radius: 50% !important;
+            transition: 0.3s ease !important;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2) !important;
+          }
+          .tooltip-theme-toggle input:checked + .tooltip-theme-toggle-slider {
+            background-color: rgba(99, 102, 241, 0.8) !important;
+          }
+          .tooltip-theme-toggle input:checked + .tooltip-theme-toggle-slider:before {
+            transform: translateX(22px) !important;
           }
           .tooltip-inline-warning {
             margin-top: 4px !important;
@@ -1651,15 +1977,81 @@ if (window.tooltipExtensionLoaded) {
       const reliabilityEl = inlineEditor.querySelector('#tooltipInlineReliability');
       const contentEl = inlineEditor.querySelector('#tooltipInlineContent');
       const placementEl = inlineEditor.querySelector('#tooltipInlinePlacement');
+      const themeToggle = inlineEditor.querySelector('#tooltipThemeToggle');
+      const formatBtns = inlineEditor.querySelectorAll('.tooltip-format-btn');
   
       if (selectorEl) selectorEl.textContent = selectedStrategy.selector;
       if (reliabilityEl) reliabilityEl.textContent = selectedStrategy.reliability || '';
   
+      // Format button handlers
+      formatBtns.forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          const format = btn.getAttribute('data-format');
+          if (!contentEl) return;
+          
+          const textarea = contentEl;
+          const start = textarea.selectionStart;
+          const end = textarea.selectionEnd;
+          const selectedText = textarea.value.substring(start, end);
+          const beforeText = textarea.value.substring(0, start);
+          const afterText = textarea.value.substring(end);
+          
+          let formattedText = '';
+          let newCursorPos = start;
+          
+          if (format === 'bold') {
+            if (selectedText) {
+              formattedText = `**${selectedText}**`;
+              newCursorPos = start + formattedText.length;
+            } else {
+              formattedText = '****';
+              newCursorPos = start + 2;
+            }
+          } else if (format === 'italic') {
+            if (selectedText) {
+              formattedText = `*${selectedText}*`;
+              newCursorPos = start + formattedText.length;
+            } else {
+              formattedText = '**';
+              newCursorPos = start + 1;
+            }
+          } else if (format === 'heading') {
+            if (selectedText) {
+              formattedText = `# ${selectedText}`;
+              newCursorPos = start + formattedText.length;
+            } else {
+              formattedText = '# ';
+              newCursorPos = start + formattedText.length;
+            }
+          }
+          
+          textarea.value = beforeText + formattedText + afterText;
+          textarea.setSelectionRange(newCursorPos, newCursorPos);
+          textarea.focus();
+          
+          // Trigger input event to update preview
+          textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+      });
+  
       const handleLivePreviewUpdate = () => {
         const text = (contentEl && contentEl.value) || '';
         const placementValue = (placementEl && placementEl.value) || 'top';
-        updateLivePreview(element, text, placementValue);
+        const themeValue = (themeToggle && themeToggle.checked) ? 'light' : 'dark';
+        updateLivePreview(element, text, placementValue, themeValue);
       };
+
+      // Theme toggle handler
+      if (themeToggle) {
+        themeToggle.addEventListener('change', function() {
+          const newTheme = this.checked ? 'light' : 'dark';
+          if (inlineEditor) {
+            inlineEditor.setAttribute('data-theme', newTheme);
+          }
+          handleLivePreviewUpdate();
+        });
+      }
 
       // Initial preview (empty state)
       handleLivePreviewUpdate();
@@ -1692,6 +2084,7 @@ if (window.tooltipExtensionLoaded) {
           const placement = (placementEl && placementEl.value && ['top','right','bottom','left'].indexOf(placementEl.value) >= 0)
             ? placementEl.value
             : 'top';
+          const theme = (themeToggle && themeToggle.checked) ? 'light' : 'dark';
   
           if (!content) {
             alert('Please enter tooltip content');
@@ -1718,7 +2111,8 @@ if (window.tooltipExtensionLoaded) {
                 id: generateId(),
                 selector: selectedStrategy.selector,
                 content: content,
-                placement: placement
+                placement: placement,
+                theme: theme
               };
               mp.tooltips = (mp.tooltips || []).concat([newT]);
               patchProjectConfig(project.id, pages).then(function () {
@@ -1812,7 +2206,23 @@ if (window.tooltipExtensionLoaded) {
           '</div>' +
           '<div class="tooltip-edit-form-group">' +
             '<label>Content</label>' +
+            '<div class="tooltip-format-toolbar">' +
+              '<button type="button" class="tooltip-format-btn" data-format="bold" title="Bold"><strong>Bold</strong></button>' +
+              '<button type="button" class="tooltip-format-btn" data-format="italic" title="Italic"><em>Italic</em></button>' +
+              '<button type="button" class="tooltip-format-btn" data-format="heading" title="Heading">H1</button>' +
+            '</div>' +
             '<textarea class="tooltip-edit-content" placeholder="Tooltip content">' + escContent(tooltip.content || '') + '</textarea>' +
+          '</div>' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Theme</label>' +
+            '<div class="tooltip-theme-selector">' +
+              '<span class="tooltip-theme-label">Dark</span>' +
+              '<label class="tooltip-theme-toggle">' +
+                '<input type="checkbox" class="tooltip-edit-theme" ' + ((tooltip.theme || 'dark') === 'light' ? 'checked' : '') + '>' +
+                '<span class="tooltip-theme-toggle-slider"></span>' +
+              '</label>' +
+              '<span class="tooltip-theme-label">Light</span>' +
+            '</div>' +
           '</div>' +
           '<div class="tooltip-edit-form-group">' +
             '<label>Placement</label>' +
@@ -1882,6 +2292,57 @@ if (window.tooltipExtensionLoaded) {
         });
       }
 
+      // Format button handlers for edit sidebar
+      var editFormatBtns = panel.querySelectorAll('.tooltip-format-btn');
+      var editContentEl = panel.querySelector('.tooltip-edit-content');
+      editFormatBtns.forEach(function(btn) {
+        btn.addEventListener('click', function(e) {
+          e.preventDefault();
+          var format = btn.getAttribute('data-format');
+          if (!editContentEl) return;
+          
+          var textarea = editContentEl;
+          var start = textarea.selectionStart;
+          var end = textarea.selectionEnd;
+          var selectedText = textarea.value.substring(start, end);
+          var beforeText = textarea.value.substring(0, start);
+          var afterText = textarea.value.substring(end);
+          
+          var formattedText = '';
+          var newCursorPos = start;
+          
+          if (format === 'bold') {
+            if (selectedText) {
+              formattedText = '**' + selectedText + '**';
+              newCursorPos = start + formattedText.length;
+            } else {
+              formattedText = '****';
+              newCursorPos = start + 2;
+            }
+          } else if (format === 'italic') {
+            if (selectedText) {
+              formattedText = '*' + selectedText + '*';
+              newCursorPos = start + formattedText.length;
+            } else {
+              formattedText = '**';
+              newCursorPos = start + 1;
+            }
+          } else if (format === 'heading') {
+            if (selectedText) {
+              formattedText = '# ' + selectedText;
+              newCursorPos = start + formattedText.length;
+            } else {
+              formattedText = '# ';
+              newCursorPos = start + formattedText.length;
+            }
+          }
+          
+          textarea.value = beforeText + formattedText + afterText;
+          textarea.setSelectionRange(newCursorPos, newCursorPos);
+          textarea.focus();
+        });
+      });
+
       // Save button
       var saveBtn = panel.querySelector('#tooltipEditSave');
       if (saveBtn) {
@@ -1889,6 +2350,8 @@ if (window.tooltipExtensionLoaded) {
           var sel = (panel.querySelector('.tooltip-edit-selector') || {}).value || '';
           var cnt = (panel.querySelector('.tooltip-edit-content') || {}).value || '';
           var pl = (panel.querySelector('.tooltip-edit-placement') || {}).value || 'top';
+          var themeToggle = panel.querySelector('.tooltip-edit-theme');
+          var theme = (themeToggle && themeToggle.checked) ? 'light' : 'dark';
           var pathname = window.location.pathname || '/';
           
           if (!cnt.trim()) {
@@ -1909,7 +2372,7 @@ if (window.tooltipExtensionLoaded) {
               var idx = mp.tooltips.findIndex(function (x) { return String(x.id || '') === String(tooltipId || ''); });
               if (idx < 0) return;
               mp.tooltips = mp.tooltips.slice();
-              mp.tooltips[idx] = { id: mp.tooltips[idx].id, selector: sel, content: cnt, placement: pl };
+              mp.tooltips[idx] = { id: mp.tooltips[idx].id, selector: sel, content: cnt, placement: pl, theme: theme };
               patchProjectConfig(proj.id, pgs).then(function () {
                 saveBtn.textContent = '✅ Saved!';
                 setTimeout(function () {
