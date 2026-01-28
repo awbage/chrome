@@ -92,7 +92,7 @@ chrome.storage.local.get(['selectionMode', 'activeTabId', 'selectedElementData',
   }
 });
 
-// Login: fetch project by plugin_auth_code, save and show Start view
+// Login: fetch project by plugin_auth_code, save and immediately open bottom panel
 loginBtn.addEventListener('click', async () => {
   const code = (codeInput && codeInput.value) ? codeInput.value.trim() : '';
   if (!code) {
@@ -104,7 +104,7 @@ loginBtn.addEventListener('click', async () => {
   loginBtn.textContent = 'Logging in...';
   const { project, error } = await fetchProjectByCode(code);
   loginBtn.disabled = false;
-  loginBtn.textContent = 'Login';
+  loginBtn.textContent = 'Login and start';
   if (error) {
     if (loginError) { loginError.textContent = error; loginError.style.display = 'block'; }
     return;
@@ -113,6 +113,21 @@ loginBtn.addEventListener('click', async () => {
   if (codeInput) codeInput.value = '';
   if (loginView) loginView.classList.remove('visible');
   if (startView) startView.classList.add('visible');
+
+  // After successful login immediately inject content script and show bottom panel
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab && tab.id != null) {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ['content.js']
+      });
+      await chrome.tabs.sendMessage(tab.id, { action: 'showPanel' });
+      window.close();
+    }
+  } catch (e) {
+    console.error('Error starting panel after login:', e);
+  }
 });
 
 // Also poll for selected element data periodically

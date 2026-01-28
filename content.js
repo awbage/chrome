@@ -102,6 +102,8 @@ if (window.tooltipExtensionLoaded) {
       document.addEventListener('mousemove', handleMouseMove, { capture: true, passive: true });
       document.addEventListener('click', handleClick, { capture: true, passive: false });
       document.addEventListener('keydown', handleKeyDown, { capture: true, passive: false });
+      // Also add to window for better ESC handling
+      window.addEventListener('keydown', handleKeyDown, { capture: true, passive: false });
       
       console.log('Element selection started, listeners added');
     }
@@ -120,6 +122,7 @@ if (window.tooltipExtensionLoaded) {
       document.removeEventListener('mousemove', handleMouseMove, { capture: true });
       document.removeEventListener('click', handleClick, { capture: true });
       document.removeEventListener('keydown', handleKeyDown, { capture: true });
+      window.removeEventListener('keydown', handleKeyDown, { capture: true });
       
       console.log('Element selection stopped');
     }
@@ -217,11 +220,22 @@ if (window.tooltipExtensionLoaded) {
     function handleKeyDown(e) {
       if (!isSelecting) return;
       
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' || e.keyCode === 27) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
+        
+        // Stop selection mode first
         stopElementSelection();
+        
+        // Ensure panel is visible and show initial state
+        if (bottomPanel) {
+          bottomPanel.style.display = 'flex';
+          bottomPanel.style.visibility = 'visible';
+        }
         updatePanelToInitial();
+        
+        // Notify popup
         chrome.runtime.sendMessage({ action: 'selectionCancelled' }).catch(err => {
           console.error('Error sending cancellation message:', err);
         });
@@ -709,7 +723,6 @@ if (window.tooltipExtensionLoaded) {
               '<div class="tooltip-existing-title tooltip-existing-title-empty">' +
               '<span class="tooltip-count-label">0 tooltip(s)</span>' +
               '</div>' +
-              '<p class="tooltip-panel-hint" style="margin:4px 0 0 0; text-align:center;">No tooltips for this page yet.</p>' +
               '</div>';
           }
           body.innerHTML = listHtml +
@@ -1444,10 +1457,10 @@ if (window.tooltipExtensionLoaded) {
       const body = bottomPanel.querySelector('#tooltipPanelBody');
       body.innerHTML = `
         <div class="tooltip-panel-selecting">
-          <p style="color: white; text-align: center; margin: 0;">
+          <p style="color: #ffffff; text-align: center; margin: 0; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8), 0 0 2px rgba(0, 0, 0, 0.9); font-weight: 600; font-size: 15px;">
             🎯 Hover over an element and click to select it
           </p>
-          <p class="tooltip-panel-hint" style="text-align: center; margin-top: 8px;">
+          <p class="tooltip-panel-hint" style="text-align: center; margin-top: 8px; color: #f0f0f0; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7), 0 0 1px rgba(0, 0, 0, 0.8);">
             Press ESC to cancel
           </p>
         </div>
@@ -1652,10 +1665,20 @@ if (window.tooltipExtensionLoaded) {
       handleLivePreviewUpdate();
   
       const doClose = () => {
+        // Stop selection mode if still active
+        if (isSelecting) {
+          stopElementSelection();
+        }
         // Remove highlight from element when closing editor
         removeHighlight(element);
         removeLivePreviewTooltip();
         closeInlineEditor();
+        // Ensure panel is visible and restore to initial state with buttons
+        if (bottomPanel) {
+          bottomPanel.style.display = 'flex';
+          bottomPanel.style.visibility = 'visible';
+        }
+        updatePanelToInitial();
       };
   
       if (closeBtn) closeBtn.addEventListener('click', doClose);

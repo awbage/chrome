@@ -192,7 +192,8 @@
     }
 
     .login-view .form-group { margin-bottom: 0; }
-    .login-view .form-group + button { margin-top: 12px; }
+    /* Чуть больше воздуха между инпутом и кнопкой Login */
+    .login-view #loginBtn { margin-top: 14px; }
     .login-hint {
       font-size: 12px;
       opacity: 0.85;
@@ -223,7 +224,7 @@
           <input type="text" id="codeInput" placeholder="Paste code from admin panel" autocomplete="off">
         </div>
         <p class="login-error" id="loginError" style="display:none;"></p>
-        <button id="loginBtn">Login</button>
+        <button id="loginBtn">Login and start</button>
         <p class="login-hint">Get your code from the admin panel</p>
       </div>
     </div>
