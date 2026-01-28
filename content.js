@@ -7,6 +7,10 @@ if (window.tooltipExtensionLoaded) {
     let isSelecting = false;
     let currentHoveredElement = null;
   
+    // Inline editor (small window near clicked element)
+    let inlineEditor = null;
+  
+    // Bottom panel (legacy, still available for listing/editing if needed)
     let bottomPanel = null;
 
     const SUPABASE_URL = 'https://okvtotrptpeyayououex.supabase.co';
@@ -90,6 +94,9 @@ if (window.tooltipExtensionLoaded) {
     function startElementSelection() {
       isSelecting = true;
       document.body.style.cursor = 'crosshair';
+  
+      // Close any existing inline editor when starting a new selection
+      closeInlineEditor();
       
       // Add event listeners with capture phase to intercept early
       document.addEventListener('mousemove', handleMouseMove, { capture: true, passive: true });
@@ -184,7 +191,7 @@ if (window.tooltipExtensionLoaded) {
         element.classList.add('tooltip-highlight');
       }
       
-      // Stop selection
+      // Stop selection (but keep highlight for context, we will manage it from inline editor)
       stopElementSelection();
       
       const elementData = {
@@ -199,10 +206,10 @@ if (window.tooltipExtensionLoaded) {
         }
       };
       
-      console.log('Element selected, updating panel:', elementData);
+      console.log('Element selected, opening inline editor:', elementData);
       
-      // Update bottom panel with selected element
-      updatePanelWithElement(elementData);
+      // Open small inline editor near the clicked element
+      openInlineEditor(element, elementData);
       
       return false;
     }
@@ -421,6 +428,171 @@ if (window.tooltipExtensionLoaded) {
       if (!/dynamic classes|scope \+ classes/i.test(reliability)) return null;
       return 'Dynamic classes may change when the site is rebuilt. Prefer data-* or unique text when possible.';
     }
+
+    // ===== Live preview tooltip (simple, without Popper) =====
+    let livePreviewTooltip = null;
+
+    function removeLivePreviewTooltip() {
+      if (livePreviewTooltip && livePreviewTooltip.parentNode) {
+        livePreviewTooltip.parentNode.removeChild(livePreviewTooltip);
+      }
+      livePreviewTooltip = null;
+    }
+
+    function ensurePreviewTooltipElement() {
+      if (livePreviewTooltip) return livePreviewTooltip;
+
+      const tooltip = document.createElement('div');
+      // Use same structure & classes as SDK
+      tooltip.className = 'modern-tooltip';
+      Object.assign(tooltip.style, {
+        position: 'absolute',
+        zIndex: '2147483647',
+        pointerEvents: 'none',
+        display: 'none',
+        overflow: 'visible'
+      });
+
+      const content = document.createElement('div');
+      content.className = 'tooltip-content';
+      tooltip.appendChild(content);
+
+      const arrow = document.createElement('div');
+      // Separate class so we don't depend on SDK arrow ::before rules
+      arrow.className = 'tooltip-preview-arrow';
+      tooltip.appendChild(arrow);
+
+      // Base styles for preview bubble (close to SDK look, but safe)
+      Object.assign(tooltip.style, {
+        background: 'radial-gradient(circle at 0% 0%, rgba(56, 189, 248, 0.12), transparent 40%), radial-gradient(circle at 100% 0%, rgba(129, 140, 248, 0.20), transparent 45%), radial-gradient(circle at 50% 120%, rgba(236, 72, 153, 0.16), transparent 50%), rgba(15, 23, 42, 0.95)',
+        borderRadius: '16px',
+        boxShadow: '0 24px 60px rgba(15,23,42,0.6)'
+      });
+      Object.assign(content.style, {
+        padding: '14px 18px',
+        color: '#e5e7eb',
+        fontFamily: 'system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
+        fontSize: '13px',
+        lineHeight: '1.55'
+      });
+      // Arrow всегда того же цвета, что и пузырь, чтобы смотреться единым целым
+      Object.assign(arrow.style, {
+        position: 'absolute',
+        width: '10px',
+        height: '10px',
+        background: 'rgba(15, 23, 42, 0.95)',
+        boxShadow: 'none',
+        borderRadius: '0'
+      });
+
+      document.body.appendChild(tooltip);
+      livePreviewTooltip = tooltip;
+      return tooltip;
+    }
+
+    function updatePreviewTooltipContent(text) {
+      if (!livePreviewTooltip) return;
+      const content = livePreviewTooltip.querySelector('.tooltip-content');
+      if (!content) return;
+      // Simple formatting: line breaks -> <br>, **bold**, *italic*
+      let html = (text || '').replace(/\n/g, '<br>');
+      html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
+      content.innerHTML = html || '<span style="opacity:0.7;">Preview will appear here…</span>';
+    }
+
+    function positionPreviewTooltip(targetElement, placement) {
+      if (!livePreviewTooltip || !targetElement) return;
+      const rect = targetElement.getBoundingClientRect();
+      const scrollX = window.scrollX || window.pageXOffset || 0;
+      const scrollY = window.scrollY || window.pageYOffset || 0;
+
+      // Temporarily show to measure size
+      livePreviewTooltip.style.visibility = 'hidden';
+      livePreviewTooltip.style.display = 'block';
+      const tooltipRect = livePreviewTooltip.getBoundingClientRect();
+
+      const offset = 8;
+      let top = 0;
+      let left = 0;
+      const p = placement || 'top';
+
+      if (p === 'bottom') {
+        top = rect.bottom + offset + scrollY;
+        left = rect.left + scrollX + (rect.width - tooltipRect.width) / 2;
+      } else if (p === 'left') {
+        top = rect.top + scrollY + (rect.height - tooltipRect.height) / 2;
+        left = rect.left + scrollX - tooltipRect.width - offset;
+      } else if (p === 'right') {
+        top = rect.top + scrollY + (rect.height - tooltipRect.height) / 2;
+        left = rect.right + scrollX + offset;
+      } else {
+        // default: top
+        top = rect.top + scrollY - tooltipRect.height - offset;
+        left = rect.left + scrollX + (rect.width - tooltipRect.width) / 2;
+      }
+
+      // Simple viewport clamping
+      const vw = document.documentElement.clientWidth;
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      const padding = 4;
+      if (left < scrollX + padding) left = scrollX + padding;
+      if (left + tooltipRect.width > scrollX + vw - padding) {
+        left = scrollX + vw - padding - tooltipRect.width;
+      }
+      if (top < scrollY + padding) top = rect.bottom + offset + scrollY;
+      if (top + tooltipRect.height > scrollY + vh - padding) {
+        top = scrollY + vh - padding - tooltipRect.height;
+      }
+
+      livePreviewTooltip.style.left = left + 'px';
+      livePreviewTooltip.style.top = top + 'px';
+      livePreviewTooltip.style.visibility = 'visible';
+      livePreviewTooltip.classList.add('tooltip-visible');
+
+      // Position arrow relative to tooltip (centered on the attached side).
+      // Стрелка частично уходит "под" пузырь за счёт z-index, поэтому верхняя половина не видна.
+      const arrowEl = livePreviewTooltip.querySelector('.tooltip-preview-arrow');
+      if (arrowEl) {
+        const halfSize = 5; // половина высоты/ширины квадрата
+        arrowEl.style.zIndex = '-1';
+        arrowEl.style.transform = 'rotate(45deg)';
+        if (p === 'bottom') {
+          // пузырь над элементом, стрелка снизу
+          arrowEl.style.top = -halfSize + 'px';
+          arrowEl.style.bottom = '';
+          arrowEl.style.left = '50%';
+          arrowEl.style.right = '';
+          arrowEl.style.transform = 'translateX(-50%) rotate(45deg)';
+        } else if (p === 'left') {
+          arrowEl.style.left = '';
+          arrowEl.style.right = -halfSize + 'px';
+          arrowEl.style.top = '50%';
+          arrowEl.style.bottom = '';
+          arrowEl.style.transform = 'translateY(-50%) rotate(45deg)';
+        } else if (p === 'right') {
+          arrowEl.style.right = '';
+          arrowEl.style.left = -halfSize + 'px';
+          arrowEl.style.top = '50%';
+          arrowEl.style.bottom = '';
+          arrowEl.style.transform = 'translateY(-50%) rotate(45deg)';
+        } else {
+          // default: top
+          arrowEl.style.bottom = -halfSize + 'px';
+          arrowEl.style.top = '';
+          arrowEl.style.left = '50%';
+          arrowEl.style.right = '';
+          arrowEl.style.transform = 'translateX(-50%) rotate(45deg)';
+        }
+      }
+    }
+
+    function updateLivePreview(targetElement, text, placement) {
+      if (!targetElement) return;
+      ensurePreviewTooltipElement();
+      updatePreviewTooltipContent(text);
+      positionPreviewTooltip(targetElement, placement);
+    }
     
     function escapeAttr(val) {
       if (typeof val !== 'string') return val;
@@ -508,7 +680,7 @@ if (window.tooltipExtensionLoaded) {
           if (tooltips.length) {
             listHtml = '<div class="tooltip-existing-section">' +
               '<div class="tooltip-existing-title" id="tooltipExistingTitle">' +
-              '<span>Page: ' + esc(pathname) + ' &mdash; ' + tooltips.length + ' tooltip(s)</span>' +
+              '<span class="tooltip-count-label">' + tooltips.length + ' tooltip(s)</span>' +
               '<span class="tooltip-toggle-arrow" id="tooltipToggleArrow">▼</span>' +
               '</div>' +
               '<div class="tooltip-existing-list" id="tooltipExistingList">' +
@@ -517,25 +689,33 @@ if (window.tooltipExtensionLoaded) {
                 if ((t.selector || '').length > 45) sel += '\u2026';
                 var cnt = (t.content || '').slice(0, 50);
                 if ((t.content || '').length > 50) cnt += '\u2026';
-                return '<div class="tooltip-existing-item" data-tooltip-id="' + esc(t.id) + '">' +
-                  '<span class="tooltip-existing-selector" title="' + esc(t.selector || '') + '">' + esc(sel) + '</span>' +
-                  '<span class="tooltip-existing-content" title="' + esc(t.content || '') + '">' + esc(cnt) + '</span>' +
-                  '<span class="tooltip-existing-placement">' + esc((t.placement || 'top')) + '</span>' +
-                  '<button type="button" class="tooltip-edit-btn">Edit</button>' +
-                  '<button type="button" class="tooltip-delete-btn">Delete</button>' +
-                  '</div>';
+                return (
+                  '<div class="tooltip-existing-item" data-tooltip-id="' + esc(t.id) + '">' +
+                    '<div class="tooltip-existing-main">' +
+                      '<span class="tooltip-existing-selector" title="' + esc(t.selector || '') + '">' + esc(sel) + '</span>' +
+                      '<span class="tooltip-existing-content" title="' + esc(t.content || '') + '">' + esc(cnt) + '</span>' +
+                    '</div>' +
+                    '<div class="tooltip-existing-right">' +
+                      '<span class="tooltip-existing-placement">' + esc((t.placement || 'top')) + '</span>' +
+                      '<button type="button" class="tooltip-edit-btn">Edit</button>' +
+                      '<button type="button" class="tooltip-delete-btn">Delete</button>' +
+                    '</div>' +
+                  '</div>'
+                );
               }).join('') +
               '</div></div>';
           } else {
             listHtml = '<div class="tooltip-existing-section">' +
-              '<div class="tooltip-existing-title">Page: ' + esc(pathname) + '</div>' +
-              '<p class="tooltip-panel-hint" style="margin:0;">No tooltips for this page. Add the page in the dashboard to link tooltips here.</p>' +
+              '<div class="tooltip-existing-title tooltip-existing-title-empty">' +
+              '<span class="tooltip-count-label">0 tooltip(s)</span>' +
+              '</div>' +
+              '<p class="tooltip-panel-hint" style="margin:4px 0 0 0; text-align:center;">No tooltips for this page yet.</p>' +
               '</div>';
           }
           body.innerHTML = listHtml +
             '<div class="tooltip-panel-initial">' +
             '<button class="tooltip-btn-primary" id="tooltipPanelAddBtn">➕ Add Tooltip</button>' +
-            '<p class="tooltip-panel-hint">Click the button to start selecting elements</p>' +
+            '<p class="tooltip-panel-hint" style="display:none;"></p>' +
             '</div>';
           var addBtn = body.querySelector('#tooltipPanelAddBtn');
           if (addBtn) addBtn.addEventListener('click', function () { startElementSelection(); updatePanelToSelecting(); });
@@ -563,10 +743,10 @@ if (window.tooltipExtensionLoaded) {
               body.querySelectorAll('.tooltip-existing-item').forEach(function (el) {
                 el.classList.remove('tooltip-item-selected');
               });
-              item.classList.add('tooltip-item-selected');
+              if (item) item.classList.add('tooltip-item-selected');
               
-              // Open edit sidebar
-              openEditSidebar(t, tid);
+              // Open floating edit window to the right of the list/item
+              openEditSidebar(t, tid, item);
             });
           });
 
@@ -627,7 +807,7 @@ if (window.tooltipExtensionLoaded) {
       style.textContent = `
         #tooltip-bottom-panel {
           position: fixed !important;
-          bottom: 0 !important;
+          bottom: 16px !important;
           left: 0 !important;
           right: 0 !important;
           width: 100vw !important;
@@ -636,109 +816,87 @@ if (window.tooltipExtensionLoaded) {
           font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
           pointer-events: auto !important;
           display: flex !important;
+          justify-content: center !important; /* центрируем внутренний блок */
         }
         #tooltip-bottom-panel .tooltip-panel-content {
-          background: rgba(30, 41, 59, 0.85) !important;
-          backdrop-filter: blur(10px) !important;
-          -webkit-backdrop-filter: blur(10px) !important;
-          border-top: 1px solid rgba(148, 163, 184, 0.2) !important;
-          box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.15) !important;
-          width: 100% !important;
-          max-width: 100% !important;
-          min-width: 100% !important;
+          background: transparent !important;
+          box-shadow: none !important;
+          border: none !important;
+          width: auto !important;
+          max-width: min(560px, 94vw) !important;
+          min-width: 0 !important;
           box-sizing: border-box !important;
+          padding: 0 !important;
+          display: flex !important;
+          flex-direction: column !important;
+          align-items: center !important;
         }
         #tooltip-bottom-panel .tooltip-panel-header {
-          display: flex !important;
-          justify-content: space-between !important;
-          align-items: center !important;
-          padding: 10px 16px !important;
-          border-bottom: 1px solid rgba(148, 163, 184, 0.2) !important;
-        }
-        #tooltip-bottom-panel .tooltip-panel-header h3 {
-          margin: 0 !important;
-          font-size: 15px !important;
-          font-weight: 600 !important;
-          color: #f1f5f9 !important;
-        }
-        #tooltip-bottom-panel .tooltip-panel-close {
-          background: #475569 !important;
-          border: none !important;
-          color: #ffffff !important;
-          width: 36px !important;
-          height: 36px !important;
-          min-width: 36px !important;
-          min-height: 36px !important;
-          border-radius: 8px !important;
-          cursor: pointer !important;
-          font-size: 22px !important;
-          line-height: 1 !important;
-          display: flex !important;
-          align-items: center !important;
-          justify-content: center !important;
-          transition: background 0.2s, color 0.2s !important;
-          pointer-events: auto !important;
-          padding: 0 !important;
-        }
-        #tooltip-bottom-panel .tooltip-panel-close:hover {
-          background: #64748b !important;
-          color: #ffffff !important;
+          display: none !important;
         }
         #tooltip-bottom-panel .tooltip-panel-body-wrapper {
           display: flex !important;
-          max-height: 60vh !important;
+          height: auto !important;
+          justify-content: center !important; /* центрируем содержимое по горизонтали */
         }
         #tooltip-bottom-panel .tooltip-panel-body {
-          flex: 1 !important;
-          padding: 16px !important;
-          overflow-y: auto !important;
+          flex: 0 0 auto !important;
+          padding: 0 !important;
+          overflow: visible !important;
           min-width: 0 !important;
-          max-height: 60vh !important;
+          height: auto !important;
+          display: flex !important;
+          flex-direction: row !important;
+          align-items: center !important;
+          justify-content: center !important;
+          gap: 12px !important;
         }
         #tooltip-bottom-panel .tooltip-panel-edit-sidebar {
+          display: none !important;           /* скрываем старый сайдбар редактирования */
           width: 0 !important;
           overflow: hidden !important;
-          transition: width 0.3s ease !important;
-          border-left: 1px solid rgba(148, 163, 184, 0.2) !important;
-          background: rgba(15, 23, 42, 0.85) !important;
-          backdrop-filter: blur(10px) !important;
-          -webkit-backdrop-filter: blur(10px) !important;
+          border: none !important;
         }
         #tooltip-bottom-panel .tooltip-panel-edit-sidebar.active {
-          width: 400px !important;
+          transform: translateX(0) !important;
+          opacity: 1 !important;
         }
         #tooltip-bottom-panel .tooltip-edit-sidebar-content {
-          padding: 20px !important;
-          width: 400px !important;
+          padding: 16px !important;
+          width: 320px !important;
           box-sizing: border-box !important;
           display: flex !important;
           flex-direction: column !important;
-          height: 100% !important;
-          max-height: 60vh !important;
+          height: auto !important;
+          max-height: 220px !important;
         }
         #tooltip-bottom-panel .tooltip-panel-initial {
           text-align: center !important;
-          padding: 8px 0 !important;
+          padding: 0 !important;
+          width: auto !important;
+          display: flex !important;
+          justify-content: center !important;
         }
         #tooltip-bottom-panel .tooltip-btn-primary {
-          background: #4f46e5 !important;
+          background: #111827 !important;
           color: #ffffff !important;
           border: none !important;
-          padding: 10px 20px !important;
-          border-radius: 6px !important;
+          padding: 10px 22px !important;
+          border-radius: 999px !important;
           font-weight: 600 !important;
           font-size: 13px !important;
           cursor: pointer !important;
-          transition: all 0.2s !important;
+          transition: all 0.15s ease-out !important;
           margin-bottom: 8px !important;
+          box-shadow: 0 4px 10px rgba(15, 23, 42, 0.3) !important;
         }
         #tooltip-bottom-panel .tooltip-btn-primary:hover {
-          background: #6366f1 !important;
+          background: #020617 !important;
           transform: translateY(-1px) !important;
-          box-shadow: 0 4px 12px rgba(79, 70, 229, 0.4) !important;
+          box-shadow: 0 6px 16px rgba(15, 23, 42, 0.4) !important;
         }
         #tooltip-bottom-panel .tooltip-panel-hint {
-          color: #cbd5e1 !important;
+          color: #475569 !important;
           font-size: 13px !important;
           margin: 0 !important;
         }
@@ -747,7 +905,7 @@ if (window.tooltipExtensionLoaded) {
         }
         #tooltip-bottom-panel .tooltip-form-group label {
           display: block !important;
-          color: #e2e8f0 !important;
+          color: #0f172a !important;
           font-size: 12px !important;
           font-weight: 600 !important;
           margin-bottom: 6px !important;
@@ -771,17 +929,17 @@ if (window.tooltipExtensionLoaded) {
         #tooltip-bottom-panel .tooltip-form-group select {
           width: 100% !important;
           padding: 10px !important;
-          border: 1px solid #475569 !important;
+          border: 1px solid #cbd5e1 !important;
           border-radius: 8px !important;
           font-size: 13px !important;
           font-family: inherit !important;
-          background: #1e293b !important;
-          color: #f1f5f9 !important;
+          background: rgba(255, 255, 255, 0.9) !important;
+          color: #020617 !important;
           box-sizing: border-box !important;
         }
         #tooltip-bottom-panel .tooltip-form-group input::placeholder,
         #tooltip-bottom-panel .tooltip-form-group textarea::placeholder {
-          color: #64748b !important;
+          color: #94a3b8 !important;
         }
         #tooltip-bottom-panel .tooltip-form-group textarea {
           resize: vertical !important;
@@ -805,12 +963,12 @@ if (window.tooltipExtensionLoaded) {
           color: #ffffff !important;
         }
         #tooltip-bottom-panel .tooltip-btn-secondary {
-          background: #475569 !important;
-          color: #ffffff !important;
+          background: #e5e7eb !important;
+          color: #111827 !important;
         }
         #tooltip-bottom-panel .tooltip-btn-secondary:hover {
-          background: #64748b !important;
-          color: #ffffff !important;
+          background: #d1d5db !important;
+          color: #020617 !important;
         }
         #tooltip-bottom-panel .tooltip-btn-success {
           background: #059669 !important;
@@ -831,18 +989,18 @@ if (window.tooltipExtensionLoaded) {
           padding: 8px 10px !important;
           border-radius: 6px !important;
           border: 2px solid transparent !important;
-          color: #e2e8f0 !important;
+          color: #0f172a !important;
           font-weight: 400 !important;
           margin-bottom: 4px !important;
-          background: rgba(0, 0, 0, 0.2) !important;
+          background: rgba(248, 250, 252, 0.9) !important;
           transition: border-color 0.15s, background 0.15s !important;
         }
         #tooltip-bottom-panel .tooltip-strategy-item:hover {
-          background: rgba(0, 0, 0, 0.3) !important;
+          background: rgba(239, 246, 255, 0.95) !important;
         }
         #tooltip-bottom-panel .tooltip-strategy-item.selected {
           border-color: #4f46e5 !important;
-          background: rgba(79, 70, 229, 0.2) !important;
+          background: rgba(224, 231, 255, 0.9) !important;
         }
         #tooltip-bottom-panel .tooltip-strategy-item .sel-preview {
           font-size: 10px !important;
@@ -852,83 +1010,167 @@ if (window.tooltipExtensionLoaded) {
           margin-top: 2px !important;
         }
         #tooltip-bottom-panel .tooltip-warning {
-          background: rgba(245, 158, 11, 0.15) !important;
-          border: 1px solid rgba(245, 158, 11, 0.4) !important;
+          background: rgba(254, 243, 199, 0.8) !important;
+          border: 1px solid rgba(245, 158, 11, 0.7) !important;
           border-radius: 6px !important;
           padding: 10px !important;
           font-size: 11px !important;
-          color: #fcd34d !important;
+          color: #92400e !important;
           margin-top: 10px !important;
           line-height: 1.4 !important;
         }
-        #tooltip-bottom-panel .tooltip-panel-loading { color: #94a3b8; text-align: center; padding: 20px; }
-        #tooltip-bottom-panel .tooltip-panel-notlogged { color: #fcd34d; text-align: center; padding: 16px; font-size: 13px; }
-        #tooltip-bottom-panel .tooltip-existing-section { margin-bottom: 12px !important; }
+        #tooltip-bottom-panel .tooltip-panel-loading { color: #64748b; text-align: center; padding: 16px; font-size: 13px; }
+        #tooltip-bottom-panel .tooltip-panel-notlogged { color: #ea580c; text-align: center; padding: 16px; font-size: 13px; background: rgba(255, 247, 237, 0.9); border-radius: 8px; }
+        #tooltip-bottom-panel .tooltip-existing-section {
+          margin-bottom: 4px !important;
+          position: relative !important; /* якорь для всплывающего списка */
+          width: auto !important;
+          display: flex !important;
+          justify-content: center !important;
+        }
         #tooltip-bottom-panel .tooltip-existing-title {
-          color: #e2e8f0 !important;
+          color: #0f172a !important;
           font-size: 13px !important;
           font-weight: 600 !important;
-          margin-bottom: 8px !important;
-          display: flex !important;
-          justify-content: space-between !important;
+          margin-bottom: 0 !important;
+          display: inline-flex !important;
           align-items: center !important;
-          padding: 8px 12px !important;
-          background: rgba(0, 0, 0, 0.2) !important;
-          border-radius: 6px !important;
-          transition: background 0.2s !important;
+          justify-content: center !important;
+          padding: 6px 12px !important;
+          background: rgba(248, 250, 252, 0.96) !important;
+          border-radius: 999px !important;
+          transition: background 0.2s, box-shadow 0.2s, transform 0.1s !important;
+          cursor: pointer !important;
+          gap: 6px !important;
+          box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12) !important;
+          border: 1px solid rgba(203, 213, 225, 0.9) !important;
         }
         #tooltip-bottom-panel .tooltip-existing-title:hover {
-          background: rgba(0, 0, 0, 0.3) !important;
+          background: rgba(239, 246, 255, 0.96) !important;
+          transform: translateY(-1px) !important;
+          box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16) !important;
         }
         #tooltip-bottom-panel .tooltip-toggle-arrow {
           font-size: 12px !important;
-          color: #94a3b8 !important;
-          transition: transform 0.3s ease, color 0.2s !important;
+          color: #64748b !important;
+          transition: transform 0.25s ease, color 0.2s !important;
           user-select: none !important;
         }
         #tooltip-bottom-panel .tooltip-existing-title:hover .tooltip-toggle-arrow {
-          color: #e2e8f0 !important;
+          color: #0f172a !important;
+        }
+        #tooltip-bottom-panel .tooltip-existing-title-empty {
+          cursor: default !important;
+          box-shadow: none !important;
+          opacity: 0.7 !important;
+        }
+        #tooltip-bottom-panel .tooltip-existing-title-empty:hover {
+          transform: none !important;
+          box-shadow: none !important;
         }
         #tooltip-bottom-panel .tooltip-existing-list {
           display: flex !important;
           flex-direction: column !important;
-          gap: 6px !important;
+          gap: 0 !important;
+          position: absolute !important;
+          left: 50% !important;
+          transform: translateX(-50%) !important;
+          bottom: calc(100% + 8px) !important; /* выплывает прямо над кнопкой по центру */
           max-height: 0 !important;
           overflow: hidden !important;
-          transition: max-height 0.4s ease, padding 0.4s ease, margin 0.4s ease !important;
+          transition: max-height 0.25s ease, padding 0.25s ease, opacity 0.25s ease !important;
           padding: 0 !important;
           margin: 0 !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
+          background: rgba(248, 250, 252, 0.98) !important;
+          box-shadow: 0 10px 30px rgba(15, 23, 42, 0.35) !important;
+          border-radius: 10px !important;
+          border: 1px solid rgba(203, 213, 225, 0.95) !important;
+          z-index: 2147483646 !important;
+          min-width: 320px !important;
+          max-width: min(520px, 96vw) !important; /* окно заметно шире кнопки */
         }
         #tooltip-bottom-panel .tooltip-existing-list.tooltip-list-expanded {
-          max-height: 400px !important;
+          max-height: 260px !important;
           padding: 8px 0 !important;
-          margin-top: 8px !important;
           overflow-y: auto !important;
+          opacity: 1 !important;
+          pointer-events: auto !important;
         }
         #tooltip-bottom-panel .tooltip-existing-item {
           display: flex !important;
-          flex-wrap: wrap !important;
+          flex-wrap: nowrap !important;
           align-items: center !important;
-          gap: 8px !important;
-          padding: 8px 10px !important;
-          background: rgba(0, 0, 0, 0.2) !important;
-          border-radius: 6px !important;
+          justify-content: space-between !important;
+          gap: 10px !important;
+          padding: 10px 12px !important;
+          background: #ffffff !important;
           font-size: 12px !important;
           transition: background 0.2s, border-color 0.2s !important;
-          border: 2px solid transparent !important;
+          border-top: 1px solid rgba(226, 232, 240, 0.95) !important;
+        }
+        #tooltip-bottom-panel .tooltip-existing-main {
+          display: flex !important;
+          flex-direction: column !important;
+          max-width: 260px !important;
+          overflow: hidden !important;
+        }
+        #tooltip-bottom-panel .tooltip-existing-right {
+          display: flex !important;
+          align-items: center !important;
+          gap: 8px !important;
+          flex-shrink: 0 !important;
         }
         #tooltip-bottom-panel .tooltip-existing-item.tooltip-item-selected {
-          background: rgba(79, 70, 229, 0.2) !important;
-          border-color: rgba(79, 70, 229, 0.5) !important;
+          background: rgba(239, 246, 255, 0.9) !important;
+          border-color: transparent !important;
         }
-        #tooltip-bottom-panel .tooltip-existing-selector { color: #a5b4fc !important; font-family: monospace !important; max-width: 180px !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
-        #tooltip-bottom-panel .tooltip-existing-content { color: #cbd5e1 !important; max-width: 200px !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
-        #tooltip-bottom-panel .tooltip-existing-placement { color: #94a3b8 !important; font-size: 11px !important; }
-        #tooltip-bottom-panel .tooltip-edit-btn, #tooltip-bottom-panel .tooltip-delete-btn { padding: 4px 10px !important; font-size: 11px !important; border: none !important; border-radius: 6px !important; cursor: pointer !important; }
-        #tooltip-bottom-panel .tooltip-edit-btn { background: #4f46e5 !important; color: #fff !important; }
-        #tooltip-bottom-panel .tooltip-delete-btn { background: #7f1d1d !important; color: #fecaca !important; }
+        #tooltip-bottom-panel .tooltip-existing-selector {
+          color: #111827 !important;
+          font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+          font-weight: 500 !important;
+          max-width: 260px !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+          white-space: nowrap !important;
+        }
+        #tooltip-bottom-panel .tooltip-existing-content {
+          color: #4b5563 !important;
+          max-width: 260px !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+          white-space: nowrap !important;
+          margin-top: 2px !important;
+        }
+        #tooltip-bottom-panel .tooltip-existing-placement { color: #64748b !important; font-size: 11px !important; }
+        #tooltip-bottom-panel .tooltip-edit-btn,
+        #tooltip-bottom-panel .tooltip-delete-btn {
+          padding: 5px 12px !important;
+          font-size: 11px !important;
+          border-radius: 999px !important;
+          cursor: pointer !important;
+          font-weight: 500 !important;
+          border: 1px solid transparent !important;
+          background: #ffffff !important;
+        }
+        #tooltip-bottom-panel .tooltip-edit-btn {
+          border-color: #d1d5db !important;
+          color: #111827 !important;
+        }
+        #tooltip-bottom-panel .tooltip-edit-btn:hover {
+          background: #f3f4f6 !important;
+        }
+        #tooltip-bottom-panel .tooltip-delete-btn {
+          border-color: #fecaca !important;
+          background: #fef2f2 !important;
+          color: #b91c1c !important;
+        }
+        #tooltip-bottom-panel .tooltip-delete-btn:hover {
+          background: #fee2e2 !important;
+        }
         #tooltip-bottom-panel .tooltip-edit-sidebar-content h4 {
-          color: #f1f5f9 !important;
+          color: #0f172a !important;
           font-size: 18px !important;
           font-weight: 600 !important;
           margin: 0 0 24px 0 !important;
@@ -939,7 +1181,7 @@ if (window.tooltipExtensionLoaded) {
         #tooltip-bottom-panel .tooltip-edit-sidebar-close {
           background: transparent !important;
           border: none !important;
-          color: #94a3b8 !important;
+          color: #9ca3af !important;
           font-size: 24px !important;
           cursor: pointer !important;
           width: 32px !important;
@@ -953,8 +1195,8 @@ if (window.tooltipExtensionLoaded) {
           line-height: 1 !important;
         }
         #tooltip-bottom-panel .tooltip-edit-sidebar-close:hover {
-          background: rgba(148, 163, 184, 0.2) !important;
-          color: #f1f5f9 !important;
+          background: rgba(226, 232, 240, 0.9) !important;
+          color: #020617 !important;
         }
         #tooltip-bottom-panel .tooltip-edit-form {
           display: flex !important;
@@ -968,7 +1210,7 @@ if (window.tooltipExtensionLoaded) {
           gap: 8px !important;
         }
         #tooltip-bottom-panel .tooltip-edit-form-group label {
-          color: #e2e8f0 !important;
+          color: #0f172a !important;
           font-size: 13px !important;
           font-weight: 600 !important;
           text-transform: uppercase !important;
@@ -978,10 +1220,10 @@ if (window.tooltipExtensionLoaded) {
         #tooltip-bottom-panel .tooltip-edit-form-group textarea,
         #tooltip-bottom-panel .tooltip-edit-form-group select {
           padding: 12px 14px !important;
-          border: 2px solid #334155 !important;
+          border: 2px solid #e2e8f0 !important;
           border-radius: 8px !important;
-          background: #1e293b !important;
-          color: #f1f5f9 !important;
+          background: rgba(255, 255, 255, 0.9) !important;
+          color: #020617 !important;
           font-size: 14px !important;
           font-family: inherit !important;
           transition: all 0.2s !important;
@@ -993,7 +1235,7 @@ if (window.tooltipExtensionLoaded) {
         #tooltip-bottom-panel .tooltip-edit-form-group select:focus {
           outline: none !important;
           border-color: #4f46e5 !important;
-          box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1) !important;
+          box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.16) !important;
         }
         #tooltip-bottom-panel .tooltip-edit-form-group textarea {
           resize: vertical !important;
@@ -1049,6 +1291,118 @@ if (window.tooltipExtensionLoaded) {
         #tooltip-bottom-panel .tooltip-edit-btn-cancel:active {
           transform: translateY(0) !important;
         }
+        .tooltip-edit-floating-panel {
+          position: fixed !important;
+          z-index: 2147483647 !important;
+          width: 320px !important;
+          max-height: 80vh !important;
+          background: #ffffff !important;
+          border-radius: 8px !important;
+          box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16) !important;
+          border: 1px solid rgba(226, 232, 240, 0.9) !important;
+          padding: 12px 16px 14px 16px !important;
+          box-sizing: border-box !important;
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 10px !important;
+          transform: translateX(8px) !important;
+          opacity: 0 !important;
+          transition: transform 0.18s ease-out, opacity 0.18s ease-out !important;
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+        }
+        .tooltip-edit-floating-panel.active {
+          transform: translateX(0) !important;
+          opacity: 1 !important;
+        }
+        .tooltip-edit-floating-header {
+          display: flex !important;
+          align-items: center !important;
+          justify-content: space-between !important;
+          margin-bottom: 4px !important;
+        }
+        .tooltip-edit-floating-header span {
+          font-size: 13px !important;
+          font-weight: 600 !important;
+          color: #020617 !important;
+        }
+        .tooltip-edit-floating-close {
+          background: transparent !important;
+          border: none !important;
+          color: #9ca3af !important;
+          font-size: 18px !important;
+          cursor: pointer !important;
+          width: 24px !important;
+          height: 24px !important;
+          border-radius: 999px !important;
+          display: flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          padding: 0 !important;
+          transition: background 0.15s ease, color 0.15s ease !important;
+        }
+        .tooltip-edit-floating-close:hover {
+          background: rgba(226, 232, 240, 0.8) !important;
+          color: #020617 !important;
+        }
+        .tooltip-edit-form-group label {
+          color: #0f172a !important;
+          font-size: 12px !important;
+          font-weight: 600 !important;
+          margin-bottom: 4px !important;
+        }
+        .tooltip-edit-floating-panel .tooltip-edit-form-group {
+          display: flex !important;
+          flex-direction: column !important;
+          align-items: stretch !important;
+          gap: 4px !important;
+        }
+        .tooltip-edit-form-group input,
+        .tooltip-edit-form-group textarea,
+        .tooltip-edit-form-group select {
+          padding: 7px 9px !important;
+          border-radius: 8px !important;
+          border: 1px solid #e2e8f0 !important;
+          font-size: 13px !important;
+          background: #f9fafb !important;
+          color: #020617 !important;
+          box-sizing: border-box !important;
+          width: 100% !important;
+        }
+        .tooltip-edit-form-group textarea {
+          min-height: 72px !important;
+          resize: vertical !important;
+        }
+        .tooltip-edit-form-actions {
+          display: flex !important;
+          justify-content: flex-end !important;
+          gap: 8px !important;
+          margin-top: 10px !important;
+        }
+        .tooltip-edit-btn-save,
+        .tooltip-edit-btn-cancel {
+          padding: 7px 14px !important;
+          border-radius: 999px !important;
+          font-size: 13px !important;
+          font-weight: 500 !important;
+          border: 1px solid transparent !important;
+          cursor: pointer !important;
+        }
+        .tooltip-edit-btn-save {
+          background: #111827 !important;
+          color: #ffffff !important;
+          box-shadow: none !important;
+        }
+        .tooltip-edit-btn-save:hover {
+          background: #020617 !important;
+        }
+        .tooltip-edit-btn-cancel {
+          background: transparent !important;
+          color: #4b5563 !important;
+          border-color: transparent !important;
+        }
+        .tooltip-edit-btn-cancel:hover {
+          background: rgba(243, 244, 246, 0.9) !important;
+        }
       `;
       document.head.appendChild(style);
 
@@ -1100,109 +1454,312 @@ if (window.tooltipExtensionLoaded) {
       `;
     }
 
-    function updatePanelWithElement(data) {
-      if (!bottomPanel) showBottomPanel();
-      
+    // Open small transparent window near the clicked element instead of big bottom bar
+    function openInlineEditor(element, data) {
+      // Remove previous inline editor if any
+      closeInlineEditor();
+  
       const strategies = data.strategies && data.strategies.length ? data.strategies : [{ selector: data.selector, reliability: data.reliability }];
-      const showList = strategies.length >= 1;
-      const esc = (s) => ('' + (s || '')).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      
       let selectedStrategy = strategies[0];
       const warn = getUnstableClassWarning(selectedStrategy.reliability);
-      
-      const choiceHtml = showList
-        ? `<label>Selector:</label>
-           <div class="tooltip-strategy-list" id="tooltipStrategyList">
-             ${strategies.map((s, i) => `
-             <div class="tooltip-strategy-item${i === 0 ? ' selected' : ''}" data-index="${i}" role="button" tabindex="0">
-               <span class="sel-reliability">${esc(s.reliability)}</span>
-               <div class="sel-preview">${esc(s.selector)}</div>
-             </div>
-             `).join('')}
-           </div>`
-        : '';
-
-      const body = bottomPanel.querySelector('#tooltipPanelBody');
-      body.innerHTML = `
-        <div class="tooltip-panel-form">
-          <div class="tooltip-form-group">
-            <label>Selected Element:</label>
-            ${choiceHtml}
-            <div class="tooltip-warning" id="tooltipUnstableWarning" style="${warn ? '' : 'display:none'}">${esc(warn || '')}</div>
+  
+      const esc = (s) => ('' + (s || '')).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  
+      inlineEditor = document.createElement('div');
+      inlineEditor.className = 'tooltip-inline-editor';
+      inlineEditor.innerHTML = `
+        <div class="tooltip-inline-header">
+          <span>Tooltip for element</span>
+          <button type="button" class="tooltip-inline-close" title="Close">×</button>
+        </div>
+        <div class="tooltip-inline-body">
+          <div class="tooltip-inline-group">
+            <label>Selector</label>
+            <div class="tooltip-inline-selector" id="tooltipInlineSelector">${esc(selectedStrategy.selector)}</div>
+            <div class="tooltip-inline-reliability" id="tooltipInlineReliability">${esc(selectedStrategy.reliability || '')}</div>
           </div>
-          <div class="tooltip-form-group">
-            <label for="tooltipPanelContent">Content:</label>
-            <textarea id="tooltipPanelContent" placeholder="Enter tooltip content"></textarea>
+          <div class="tooltip-inline-group">
+            <label for="tooltipInlineContent">Content</label>
+            <textarea id="tooltipInlineContent" placeholder="Enter tooltip content"></textarea>
           </div>
-          <div class="tooltip-form-group">
-            <label for="tooltipPanelPlacement">Placement:</label>
-            <select id="tooltipPanelPlacement">
+          <div class="tooltip-inline-group">
+            <label for="tooltipInlinePlacement">Placement</label>
+            <select id="tooltipInlinePlacement">
               <option value="top">top</option>
               <option value="right">right</option>
               <option value="bottom">bottom</option>
               <option value="left">left</option>
             </select>
           </div>
-          <div class="tooltip-form-buttons">
-            <button class="tooltip-btn-secondary" id="tooltipPanelCancel">Cancel</button>
-            <button class="tooltip-btn-success" id="tooltipPanelSave">💾 Save</button>
+          ${warn ? `<div class="tooltip-inline-warning">${esc(warn)}</div>` : ''}
+          <div class="tooltip-inline-actions">
+            <button type="button" class="tooltip-inline-cancel">Cancel</button>
+            <button type="button" class="tooltip-inline-save">💾 Save</button>
           </div>
         </div>
       `;
+  
+      document.body.appendChild(inlineEditor);
+  
+      // Basic styles for inline editor (transparent small window)
+      if (!document.getElementById('tooltip-inline-editor-styles')) {
+        const style = document.createElement('style');
+        style.id = 'tooltip-inline-editor-styles';
+        style.textContent = `
+          .tooltip-inline-editor {
+            position: absolute !important;
+            z-index: 2147483647 !important;
+            min-width: 260px !important;
+            max-width: 320px !important;
+            background: rgba(15, 23, 42, 0.88) !important;
+            backdrop-filter: blur(10px) !important;
+            -webkit-backdrop-filter: blur(10px) !important;
+            border-radius: 10px !important;
+            box-shadow: 0 12px 40px rgba(15, 23, 42, 0.6) !important;
+            color: #f9fafb !important;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+            border: 1px solid rgba(148, 163, 184, 0.5) !important;
+            overflow: hidden !important;
+          }
+          .tooltip-inline-header {
+            display: flex !important;
+            align-items: center !important;
+            justify-content: space-between !important;
+            padding: 8px 10px !important;
+            font-size: 13px !important;
+            background: linear-gradient(to right, rgba(79, 70, 229, 0.7), rgba(124, 58, 237, 0.7)) !important;
+          }
+          .tooltip-inline-header span {
+            font-weight: 600 !important;
+          }
+          .tooltip-inline-close {
+            background: transparent !important;
+            border: none !important;
+            color: #e5e7eb !important;
+            cursor: pointer !important;
+            font-size: 18px !important;
+            line-height: 1 !important;
+            padding: 0 !important;
+            width: 24px !important;
+            height: 24px !important;
+            border-radius: 9999px !important;
+          }
+          .tooltip-inline-close:hover {
+            background: rgba(15, 23, 42, 0.4) !important;
+          }
+          .tooltip-inline-body {
+            padding: 10px 12px 12px 12px !important;
+          }
+          .tooltip-inline-group {
+            margin-bottom: 8px !important;
+          }
+          .tooltip-inline-group label {
+            display: block !important;
+            font-size: 11px !important;
+            font-weight: 600 !important;
+            margin-bottom: 4px !important;
+            color: #e5e7eb !important;
+          }
+          .tooltip-inline-selector {
+            font-size: 11px !important;
+            background: rgba(15, 23, 42, 0.9) !important;
+            border-radius: 6px !important;
+            padding: 6px 8px !important;
+            font-family: 'Courier New', monospace !important;
+            word-break: break-all !important;
+            border: 1px solid rgba(55, 65, 81, 0.9) !important;
+            margin-bottom: 4px !important;
+          }
+          .tooltip-inline-reliability {
+            font-size: 11px !important;
+            color: #9ca3af !important;
+          }
+          .tooltip-inline-group textarea,
+          .tooltip-inline-group select {
+            width: 100% !important;
+            box-sizing: border-box !important;
+            border-radius: 6px !important;
+            border: 1px solid rgba(55, 65, 81, 0.9) !important;
+            background: rgba(15, 23, 42, 0.9) !important;
+            color: #f9fafb !important;
+            font-size: 12px !important;
+            padding: 6px 8px !important;
+            font-family: inherit !important;
+          }
+          .tooltip-inline-group textarea {
+            resize: vertical !important;
+            min-height: 60px !important;
+          }
+          .tooltip-inline-warning {
+            margin-top: 4px !important;
+            background: rgba(245, 158, 11, 0.15) !important;
+            border-radius: 6px !important;
+            padding: 6px 8px !important;
+            font-size: 11px !important;
+            color: #fde68a !important;
+            border: 1px solid rgba(245, 158, 11, 0.5) !important;
+          }
+          .tooltip-inline-actions {
+            display: flex !important;
+            justify-content: flex-end !important;
+            gap: 6px !important;
+            margin-top: 8px !important;
+          }
+          .tooltip-inline-actions button {
+            border-radius: 6px !important;
+            border: none !important;
+            font-size: 12px !important;
+            padding: 6px 10px !important;
+            cursor: pointer !important;
+            font-weight: 500 !important;
+          }
+          .tooltip-inline-cancel {
+            background: rgba(31, 41, 55, 0.95) !important;
+            color: #e5e7eb !important;
+          }
+          .tooltip-inline-save {
+            background: #10b981 !important;
+            color: #ecfdf5 !important;
+          }
+          .tooltip-inline-save:hover {
+            background: #059669 !important;
+          }
+        `;
+        document.head.appendChild(style);
+      }
+  
+      // Position near the element (prefer right/top, with viewport clamping)
+      positionInlineEditor(element);
+  
+      const closeBtn = inlineEditor.querySelector('.tooltip-inline-close');
+      const cancelBtn = inlineEditor.querySelector('.tooltip-inline-cancel');
+      const saveBtn = inlineEditor.querySelector('.tooltip-inline-save');
+      const selectorEl = inlineEditor.querySelector('#tooltipInlineSelector');
+      const reliabilityEl = inlineEditor.querySelector('#tooltipInlineReliability');
+      const contentEl = inlineEditor.querySelector('#tooltipInlineContent');
+      const placementEl = inlineEditor.querySelector('#tooltipInlinePlacement');
+  
+      if (selectorEl) selectorEl.textContent = selectedStrategy.selector;
+      if (reliabilityEl) reliabilityEl.textContent = selectedStrategy.reliability || '';
+  
+      const handleLivePreviewUpdate = () => {
+        const text = (contentEl && contentEl.value) || '';
+        const placementValue = (placementEl && placementEl.value) || 'top';
+        updateLivePreview(element, text, placementValue);
+      };
 
-      const warningEl = body.querySelector('#tooltipUnstableWarning');
-
-      if (showList) {
-        body.querySelectorAll('.tooltip-strategy-item').forEach((item) => {
-          item.addEventListener('click', () => {
-            const i = parseInt(item.getAttribute('data-index'), 10);
-            selectedStrategy = strategies[i];
-            const w = getUnstableClassWarning(selectedStrategy.reliability);
-            warningEl.textContent = w || '';
-            warningEl.style.display = w ? '' : 'none';
-            body.querySelectorAll('.tooltip-strategy-item').forEach((el) => el.classList.remove('selected'));
-            item.classList.add('selected');
+      // Initial preview (empty state)
+      handleLivePreviewUpdate();
+  
+      const doClose = () => {
+        // Remove highlight from element when closing editor
+        removeHighlight(element);
+        removeLivePreviewTooltip();
+        closeInlineEditor();
+      };
+  
+      if (closeBtn) closeBtn.addEventListener('click', doClose);
+      if (cancelBtn) cancelBtn.addEventListener('click', doClose);
+      if (contentEl) contentEl.addEventListener('input', handleLivePreviewUpdate);
+      if (placementEl) placementEl.addEventListener('change', handleLivePreviewUpdate);
+  
+      if (saveBtn) {
+        saveBtn.addEventListener('click', () => {
+          const content = (contentEl && contentEl.value || '').trim();
+          const placement = (placementEl && placementEl.value && ['top','right','bottom','left'].indexOf(placementEl.value) >= 0)
+            ? placementEl.value
+            : 'top';
+  
+          if (!content) {
+            alert('Please enter tooltip content');
+            if (contentEl) contentEl.focus();
+            return;
+          }
+  
+          chrome.storage.local.get(['project'], function (r) {
+            const project = r && r.project;
+            if (!project || !project.id) {
+              alert('Not logged in. Please log in via the extension popup.');
+              return;
+            }
+            const pathname = window.location.pathname || '/';
+            fetchProjectConfig(project.id).then(function (cfg) {
+              let pages = normalizeConfig(cfg != null ? cfg : []);
+              let mp = findMatchingPage(pages, pathname);
+              if (!mp) {
+                const newPage = { id: generateId(), path: pathname, tooltips: [] };
+                pages = pages.concat([newPage]);
+                mp = newPage;
+              }
+              const newT = {
+                id: generateId(),
+                selector: selectedStrategy.selector,
+                content: content,
+                placement: placement
+              };
+              mp.tooltips = (mp.tooltips || []).concat([newT]);
+              patchProjectConfig(project.id, pages).then(function () {
+                saveBtn.textContent = '✅ Saved!';
+                setTimeout(() => {
+                  doClose();
+                }, 800);
+              }).catch(function () {
+                alert('Failed to save. Try again.');
+              });
+            }).catch(function () {
+              alert('Failed to load config. Try again.');
+            });
           });
         });
       }
-
-      const cancelBtn = body.querySelector('#tooltipPanelCancel');
-      cancelBtn.addEventListener('click', () => {
-        stopElementSelection();
-        closeEditSidebar();
-        updatePanelToInitial();
-      });
-
-      const saveBtn = body.querySelector('#tooltipPanelSave');
-      saveBtn.addEventListener('click', () => {
-        const content = (body.querySelector('#tooltipPanelContent') && body.querySelector('#tooltipPanelContent').value || '').trim();
-        const placementEl = body.querySelector('#tooltipPanelPlacement');
-        const placement = (placementEl && placementEl.value && ['top','right','bottom','left'].indexOf(placementEl.value) >= 0) ? placementEl.value : 'top';
-        if (!content) { alert('Please enter tooltip content'); return; }
-
-        chrome.storage.local.get(['project'], function (r) {
-          var project = r && r.project;
-          if (!project || !project.id) { alert('Not logged in. Please log in via the extension popup.'); return; }
-          var pathname = window.location.pathname || '/';
-          fetchProjectConfig(project.id).then(function (cfg) {
-            var pages = normalizeConfig(cfg != null ? cfg : []);
-            var mp = findMatchingPage(pages, pathname);
-            if (!mp) {
-              var newPage = { id: generateId(), path: pathname, tooltips: [] };
-              pages = pages.concat([newPage]);
-              mp = newPage;
-            }
-            var newT = { id: generateId(), selector: selectedStrategy.selector, content: content, placement: placement };
-            mp.tooltips = (mp.tooltips || []).concat([newT]);
-            patchProjectConfig(project.id, pages).then(function () {
-              saveBtn.textContent = '✅ Saved!';
-              setTimeout(updatePanelToInitial, 1000);
-            }).catch(function () { alert('Failed to save. Try again.'); });
-          }).catch(function () { alert('Failed to load config. Try again.'); });
-        });
-      });
-
-      setTimeout(function () { var el = body.querySelector('#tooltipPanelContent'); if (el) el.focus(); }, 100);
+  
+      // Close on Escape while editor is open
+      const escHandler = (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          document.removeEventListener('keydown', escHandler, true);
+          doClose();
+        }
+      };
+      document.addEventListener('keydown', escHandler, true);
+  
+      // Focus content textarea
+      setTimeout(() => {
+        if (contentEl) contentEl.focus();
+      }, 50);
+    }
+  
+    function positionInlineEditor(element) {
+      if (!inlineEditor) return;
+      const rect = element.getBoundingClientRect();
+      const editorRect = inlineEditor.getBoundingClientRect();
+      const padding = 8;
+  
+      let top = rect.top + window.scrollY;
+      let left = rect.right + window.scrollX + padding;
+  
+      // If goes out of viewport on the right, place above the element
+      const viewportWidth = document.documentElement.clientWidth;
+      if (left + editorRect.width > window.scrollX + viewportWidth - padding) {
+        left = rect.left + window.scrollX;
+        top = rect.top + window.scrollY - editorRect.height - padding;
+      }
+  
+      // If still out of top, clamp to below element
+      if (top < window.scrollY + padding) {
+        top = rect.bottom + window.scrollY + padding;
+      }
+  
+      inlineEditor.style.left = `${left}px`;
+      inlineEditor.style.top = `${top}px`;
+    }
+  
+    function closeInlineEditor() {
+      if (inlineEditor && inlineEditor.parentNode) {
+        inlineEditor.parentNode.removeChild(inlineEditor);
+      }
+      inlineEditor = null;
     }
 
     function updatePanelToInitial() {
@@ -1211,40 +1768,83 @@ if (window.tooltipExtensionLoaded) {
       refreshPanelInitial();
     }
 
-    function openEditSidebar(tooltip, tooltipId) {
-      const sidebar = bottomPanel && bottomPanel.querySelector('#tooltipPanelEditSidebar');
-      const sidebarContent = bottomPanel && bottomPanel.querySelector('#tooltipEditSidebarContent');
-      if (!sidebar || !sidebarContent) return;
+    function openEditSidebar(tooltip, tooltipId, sourceItem) {
+      // Close any existing floating editor first
+      closeEditSidebar();
 
       var esc = function (s) { return ('' + (s == null ? '' : s)).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
       var escContent = function (s) { return ('' + (s == null ? '' : s)).replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
 
-      sidebarContent.innerHTML = '<h4>Edit Tooltip<button type="button" class="tooltip-edit-sidebar-close" id="tooltipEditSidebarClose">×</button></h4>' +
+      var panel = document.createElement('div');
+      panel.className = 'tooltip-edit-floating-panel';
+      panel.innerHTML =
+        '<div class="tooltip-edit-floating-header">' +
+          '<span>Edit tooltip</span>' +
+          '<button type="button" class="tooltip-edit-floating-close" id="tooltipEditFloatingClose">×</button>' +
+        '</div>' +
         '<form class="tooltip-edit-form" id="tooltipEditForm">' +
-        '<div class="tooltip-edit-form-group">' +
-        '<label>Selector</label>' +
-        '<input type="text" class="tooltip-edit-selector" value="' + esc(tooltip.selector || '') + '" placeholder="CSS selector or text">' +
-        '</div>' +
-        '<div class="tooltip-edit-form-group">' +
-        '<label>Content</label>' +
-        '<textarea class="tooltip-edit-content" placeholder="Tooltip content">' + escContent(tooltip.content || '') + '</textarea>' +
-        '</div>' +
-        '<div class="tooltip-edit-form-group">' +
-        '<label>Placement</label>' +
-        '<select class="tooltip-edit-placement">' +
-        ['top','right','bottom','left'].map(function (p) { return '<option value="' + p + '"' + ((tooltip.placement || 'top') === p ? ' selected' : '') + '>' + p + '</option>'; }).join('') +
-        '</select>' +
-        '</div>' +
-        '<div class="tooltip-edit-form-actions">' +
-        '<button type="button" class="tooltip-edit-btn-cancel" id="tooltipEditCancel">Cancel</button>' +
-        '<button type="button" class="tooltip-edit-btn-save" id="tooltipEditSave">💾 Save</button>' +
-        '</div>' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Selector</label>' +
+            '<input type="text" class="tooltip-edit-selector" value="' + esc(tooltip.selector || '') + '" placeholder="CSS selector or text">' +
+          '</div>' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Content</label>' +
+            '<textarea class="tooltip-edit-content" placeholder="Tooltip content">' + escContent(tooltip.content || '') + '</textarea>' +
+          '</div>' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Placement</label>' +
+            '<select class="tooltip-edit-placement">' +
+              ['top','right','bottom','left'].map(function (p) { return '<option value="' + p + '"' + ((tooltip.placement || 'top') === p ? ' selected' : '') + '>' + p + '</option>'; }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div class="tooltip-edit-form-actions">' +
+            '<button type="button" class="tooltip-edit-btn-cancel" id="tooltipEditCancel">Cancel</button>' +
+            '<button type="button" class="tooltip-edit-btn-save" id="tooltipEditSave">💾 Save</button>' +
+          '</div>' +
         '</form>';
 
-      sidebar.classList.add('active');
+      document.body.appendChild(panel);
+
+      // Position panel to the right of the tooltip list/item
+      // Приоритет: конкретная строка → открытый список → заголовок → вся панель
+      var anchor =
+        sourceItem ||
+        document.querySelector('#tooltipExistingList.tooltip-list-expanded') ||
+        (bottomPanel && bottomPanel.querySelector('#tooltipExistingTitle')) ||
+        bottomPanel;
+      if (anchor) {
+        var rect = anchor.getBoundingClientRect();
+        var panelRect = panel.getBoundingClientRect();
+        var gap = 16;
+        // Всё, что связано с тултипами, сидит внутри фиксированной нижней панели,
+        // поэтому используем координаты вьюпорта БЕЗ scrollY/scrollX.
+        var baseLeft = rect.right + gap;
+        var baseTop = rect.top - (panelRect.height - rect.height) / 2;
+
+        var viewportWidth = document.documentElement.clientWidth;
+        var viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+
+        // Если не влезает справа — показываем слева от списка
+        if (baseLeft + panelRect.width > viewportWidth - gap) {
+          baseLeft = rect.left - panelRect.width - gap;
+        }
+        // Кламп по вертикали внутри вьюпорта
+        var minTop = gap;
+        var maxTop = viewportHeight - gap - panelRect.height;
+        if (baseTop < minTop) baseTop = minTop;
+        if (baseTop > maxTop) baseTop = maxTop;
+
+        panel.style.left = baseLeft + 'px';
+        panel.style.top = baseTop + 'px';
+      }
+
+      // Small delay to trigger CSS transition
+      requestAnimationFrame(function () {
+        panel.classList.add('active');
+      });
 
       // Close button
-      const closeBtn = sidebarContent.querySelector('#tooltipEditSidebarClose');
+      var closeBtn = panel.querySelector('#tooltipEditFloatingClose');
       if (closeBtn) {
         closeBtn.addEventListener('click', function () {
           closeEditSidebar();
@@ -1252,7 +1852,7 @@ if (window.tooltipExtensionLoaded) {
       }
 
       // Cancel button
-      const cancelBtn = sidebarContent.querySelector('#tooltipEditCancel');
+      var cancelBtn = panel.querySelector('#tooltipEditCancel');
       if (cancelBtn) {
         cancelBtn.addEventListener('click', function () {
           closeEditSidebar();
@@ -1260,12 +1860,12 @@ if (window.tooltipExtensionLoaded) {
       }
 
       // Save button
-      const saveBtn = sidebarContent.querySelector('#tooltipEditSave');
+      var saveBtn = panel.querySelector('#tooltipEditSave');
       if (saveBtn) {
         saveBtn.addEventListener('click', function () {
-          var sel = (sidebarContent.querySelector('.tooltip-edit-selector') || {}).value || '';
-          var cnt = (sidebarContent.querySelector('.tooltip-edit-content') || {}).value || '';
-          var pl = (sidebarContent.querySelector('.tooltip-edit-placement') || {}).value || 'top';
+          var sel = (panel.querySelector('.tooltip-edit-selector') || {}).value || '';
+          var cnt = (panel.querySelector('.tooltip-edit-content') || {}).value || '';
+          var pl = (panel.querySelector('.tooltip-edit-placement') || {}).value || 'top';
           var pathname = window.location.pathname || '/';
           
           if (!cnt.trim()) {
@@ -1305,19 +1905,19 @@ if (window.tooltipExtensionLoaded) {
 
       // Focus on content field
       setTimeout(function () {
-        const contentField = sidebarContent.querySelector('.tooltip-edit-content');
+        var contentField = panel.querySelector('.tooltip-edit-content');
         if (contentField) contentField.focus();
       }, 100);
     }
 
     function closeEditSidebar() {
-      const sidebar = bottomPanel && bottomPanel.querySelector('#tooltipPanelEditSidebar');
-      if (sidebar) {
-        sidebar.classList.remove('active');
+      var floating = document.querySelector('.tooltip-edit-floating-panel');
+      if (floating && floating.parentNode) {
+        floating.parentNode.removeChild(floating);
       }
       // Remove selection highlight
       if (bottomPanel) {
-        const body = bottomPanel.querySelector('#tooltipPanelBody');
+        var body = bottomPanel.querySelector('#tooltipPanelBody');
         if (body) {
           body.querySelectorAll('.tooltip-existing-item').forEach(function (el) {
             el.classList.remove('tooltip-item-selected');
