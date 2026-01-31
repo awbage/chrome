@@ -2168,6 +2168,12 @@ if (window.tooltipExtensionLoaded) {
           margin-top: 6px !important;
           min-height: 1.2em !important;
         }
+        .tooltip-onboarding-selector-error {
+          display: none !important;
+          margin-top: 6px !important;
+          font-size: 12px !important;
+          color: #dc2626 !important;
+        }
         .tooltip-onboarding-selector-line {
           font-size: 11px !important;
           font-family: monospace !important;
@@ -3568,6 +3574,7 @@ if (window.tooltipExtensionLoaded) {
                 '<div class="tooltip-onboarding-selector-line" title="' + esc(sel) + '">' + selectorLine + '</div>' +
                 strategiesHtml +
               '</div>' +
+              '<div class="tooltip-onboarding-selector-error" data-step="' + stepIndex + '" style="display:none;"></div>' +
             '</div>' +
           '</div>'
         );
@@ -3791,6 +3798,12 @@ if (window.tooltipExtensionLoaded) {
       if (addStepBtn) {
         addStepBtn.addEventListener('click', function () {
           syncStepFromDom(currentStepIndex);
+          var cur = steps[currentStepIndex];
+          if (!cur || !(cur.selector && cur.selector.trim())) {
+            var errEl = panel.querySelector('.tooltip-onboarding-selector-error[data-step="' + currentStepIndex + '"]');
+            if (errEl) { errEl.style.setProperty('display', 'block', 'important'); errEl.textContent = 'Select an element before adding another step.'; }
+            return;
+          }
           steps.push({ title: '', message: '', theme: 'light', selector: '', reliability: '', placement: 'top', strategies: [] });
           currentStepIndex = steps.length - 1;
           renderStepView();
@@ -3814,6 +3827,14 @@ if (window.tooltipExtensionLoaded) {
           var hasAny = steps.some(function (s) { return (s.title && s.title.trim()) || (s.message && s.message.trim()); });
           if (!hasAny) {
             alert('Add at least one step with title or message.');
+            return;
+          }
+          var firstBad = steps.findIndex(function (s) { return !(s.selector && s.selector.trim()); });
+          if (firstBad >= 0) {
+            currentStepIndex = firstBad;
+            renderStepView();
+            var errEl = panel.querySelector('.tooltip-onboarding-selector-error[data-step="' + firstBad + '"]');
+            if (errEl) { errEl.style.setProperty('display', 'block', 'important'); errEl.textContent = 'Select an element for this step.'; }
             return;
           }
           chrome.storage.local.get(['project'], function (r) {
@@ -3942,6 +3963,7 @@ return {
               '<div class="tooltip-onboarding-selector-line" title="' + esc(sel) + '">' + selectorLine + '</div>' +
               strategiesHtml +
             '</div>' +
+            '<div class="tooltip-onboarding-selector-error" data-step="' + stepIndex + '" style="display:none;"></div>' +
           '</div>' +
         '</div>'
       );
@@ -4166,6 +4188,12 @@ return {
       if (addStepBtn) {
         addStepBtn.addEventListener('click', function () {
           syncStepFromDom(currentStepIndex);
+          var cur = steps[currentStepIndex];
+          if (!cur || !(cur.selector && cur.selector.trim())) {
+            var errEl = panel.querySelector('.tooltip-onboarding-selector-error[data-step="' + currentStepIndex + '"]');
+            if (errEl) { errEl.style.setProperty('display', 'block', 'important'); errEl.textContent = 'Select an element before adding another step.'; }
+            return;
+          }
           steps.push({ title: '', message: '', theme: 'light', selector: '', reliability: '', placement: 'top', strategies: [] });
           currentStepIndex = steps.length - 1;
           renderStepView();
@@ -4185,6 +4213,14 @@ return {
           var hasAny = steps.some(function (s) { return (s.title && s.title.trim()) || (s.message && s.message.trim()); });
           if (!hasAny) {
             alert('Add at least one step with title or message.');
+            return;
+          }
+          var firstBad = steps.findIndex(function (s) { return !(s.selector && s.selector.trim()); });
+          if (firstBad >= 0) {
+            currentStepIndex = firstBad;
+            renderStepView();
+            var errEl = panel.querySelector('.tooltip-onboarding-selector-error[data-step="' + firstBad + '"]');
+            if (errEl) { errEl.style.setProperty('display', 'block', 'important'); errEl.textContent = 'Select an element for this step.'; }
             return;
           }
           chrome.storage.local.get(['project'], function (r) {
