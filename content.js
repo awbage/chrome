@@ -2054,13 +2054,26 @@ if (window.tooltipExtensionLoaded) {
           margin-top: 10px !important;
         }
         .tooltip-edit-btn-save,
-        .tooltip-edit-btn-cancel {
+        .tooltip-edit-btn-cancel,
+        .tooltip-edit-btn-delete {
           padding: 7px 14px !important;
           border-radius: 999px !important;
           font-size: 13px !important;
           font-weight: 500 !important;
           border: 1px solid transparent !important;
           cursor: pointer !important;
+        }
+        .tooltip-edit-btn-delete {
+          margin-right: auto !important;
+          background: transparent !important;
+          color: #dc2626 !important;
+        }
+        .tooltip-edit-btn-delete:hover:not(:disabled) {
+          background: rgba(220, 38, 38, 0.1) !important;
+        }
+        .tooltip-edit-btn-delete:disabled {
+          opacity: 0.5 !important;
+          cursor: not-allowed !important;
         }
         .tooltip-edit-btn-save {
           background: #111827 !important;
@@ -2082,6 +2095,13 @@ if (window.tooltipExtensionLoaded) {
           max-height: 85vh !important;
           overflow-y: auto !important;
         }
+        .tooltip-onboarding-panel .tooltip-edit-floating-header {
+          margin-bottom: 2px !important;
+          padding-bottom: 4px !important;
+        }
+        .tooltip-onboarding-panel .tooltip-onboarding-steps {
+          padding-top: 2px !important;
+        }
         .tooltip-onboarding-steps {
           display: flex !important;
           flex-direction: column !important;
@@ -2089,15 +2109,30 @@ if (window.tooltipExtensionLoaded) {
           max-height: 50vh !important;
           overflow-y: auto !important;
         }
+        .tooltip-onboarding-panel .tooltip-onboarding-steps {
+          gap: 6px !important;
+        }
         .tooltip-onboarding-step {
           padding: 10px 0 !important;
           border-bottom: 1px solid #e2e8f0 !important;
+        }
+        .tooltip-onboarding-panel .tooltip-onboarding-step {
+          padding: 4px 0 !important;
         }
         .tooltip-onboarding-step:last-child {
           border-bottom: none !important;
         }
         .tooltip-onboarding-step-header {
           margin-bottom: 4px !important;
+        }
+        .tooltip-onboarding-panel .tooltip-onboarding-step-header {
+          margin-bottom: 2px !important;
+        }
+        .tooltip-onboarding-panel .tooltip-edit-form-group {
+          gap: 2px !important;
+        }
+        .tooltip-onboarding-panel .tooltip-edit-form-group label {
+          margin-bottom: 0 !important;
         }
         .tooltip-onboarding-step-num {
           font-size: 12px !important;
@@ -3428,7 +3463,6 @@ if (window.tooltipExtensionLoaded) {
               '<textarea class="tooltip-onboarding-step-message" placeholder="Short message for this step" data-step="' + stepIndex + '"></textarea>' +
             '</div>' +
             '<div class="tooltip-edit-form-group">' +
-              '<label>Theme</label>' +
               '<div class="tooltip-theme-selector">' +
                 '<span class="tooltip-theme-label">Dark</span>' +
                 '<label class="tooltip-theme-toggle">' +
@@ -3439,11 +3473,9 @@ if (window.tooltipExtensionLoaded) {
               '</div>' +
             '</div>' +
             '<div class="tooltip-edit-form-group">' +
-              '<label>Placement</label>' +
               '<select class="tooltip-onboarding-step-placement" data-step="' + stepIndex + '">' + placementOpts + '</select>' +
             '</div>' +
             '<div class="tooltip-edit-form-group">' +
-              '<label>Target element (optional)</label>' +
               '<button type="button" class="tooltip-edit-btn-pick" data-step="' + stepIndex + '">🎯 Select element</button>' +
               '<div class="tooltip-onboarding-selector-wrap" data-step="' + stepIndex + '">' +
                 '<div class="tooltip-onboarding-selector-line" title="' + esc(sel) + '">' + selectorLine + '</div>' +
@@ -3470,6 +3502,7 @@ if (window.tooltipExtensionLoaded) {
           '<button type="button" class="tooltip-edit-btn-nav" id="tooltipOnboardingNext">Next</button>' +
         '</div>' +
         '<div class="tooltip-edit-form-actions">' +
+          '<button type="button" class="tooltip-edit-btn-delete" id="tooltipOnboardingDeleteStep">Delete step</button>' +
           '<button type="button" class="tooltip-edit-btn-cancel" id="tooltipOnboardingCancel">Cancel</button>' +
           '<button type="button" class="tooltip-edit-btn-save" id="tooltipOnboardingSave">💾 Save</button>' +
         '</div>';
@@ -3588,6 +3621,8 @@ if (window.tooltipExtensionLoaded) {
       function updatePrevNext() {
         if (prevBtn) prevBtn.disabled = currentStepIndex <= 0;
         if (nextBtn) nextBtn.disabled = currentStepIndex >= steps.length - 1;
+        var deleteStepBtn = panel.querySelector('#tooltipOnboardingDeleteStep');
+        if (deleteStepBtn) deleteStepBtn.disabled = steps.length <= 1;
       }
 
       function renderStepView() {
@@ -3647,6 +3682,17 @@ if (window.tooltipExtensionLoaded) {
         currentStepIndex++;
         renderStepView();
       });
+
+      var deleteStepBtn = panel.querySelector('#tooltipOnboardingDeleteStep');
+      if (deleteStepBtn) {
+        deleteStepBtn.addEventListener('click', function () {
+          if (steps.length <= 1) return;
+          syncStepFromDom(currentStepIndex);
+          steps.splice(currentStepIndex, 1);
+          currentStepIndex = Math.max(0, currentStepIndex - 1);
+          renderStepView();
+        });
+      }
 
       var addStepBtn = panel.querySelector('#tooltipOnboardingAddStep');
       if (addStepBtn) {
@@ -3785,7 +3831,6 @@ return {
             '<textarea class="tooltip-onboarding-step-message" placeholder="Short message for this step" data-step="' + stepIndex + '"></textarea>' +
           '</div>' +
           '<div class="tooltip-edit-form-group">' +
-            '<label>Theme</label>' +
             '<div class="tooltip-theme-selector">' +
               '<span class="tooltip-theme-label">Dark</span>' +
               '<label class="tooltip-theme-toggle">' +
@@ -3796,11 +3841,9 @@ return {
             '</div>' +
           '</div>' +
           '<div class="tooltip-edit-form-group">' +
-            '<label>Placement</label>' +
             '<select class="tooltip-onboarding-step-placement" data-step="' + stepIndex + '">' + placementOpts + '</select>' +
           '</div>' +
           '<div class="tooltip-edit-form-group">' +
-            '<label>Target element (optional)</label>' +
             '<button type="button" class="tooltip-edit-btn-pick" data-step="' + stepIndex + '">🎯 Select element</button>' +
             '<div class="tooltip-onboarding-selector-wrap" data-step="' + stepIndex + '">' +
               '<div class="tooltip-onboarding-selector-line" title="' + esc(sel) + '">' + selectorLine + '</div>' +
@@ -3827,6 +3870,7 @@ return {
           '<button type="button" class="tooltip-edit-btn-nav" id="tooltipOnboardingEditNext">Next</button>' +
         '</div>' +
         '<div class="tooltip-edit-form-actions">' +
+          '<button type="button" class="tooltip-edit-btn-delete" id="tooltipOnboardingEditDeleteStep">Delete step</button>' +
           '<button type="button" class="tooltip-edit-btn-cancel" id="tooltipOnboardingEditCancel">Cancel</button>' +
           '<button type="button" class="tooltip-edit-btn-save" id="tooltipOnboardingEditSave">💾 Save</button>' +
         '</div>';
@@ -3945,6 +3989,8 @@ return {
       function updatePrevNext() {
         if (prevBtn) prevBtn.disabled = currentStepIndex <= 0;
         if (nextBtn) nextBtn.disabled = currentStepIndex >= steps.length - 1;
+        var deleteStepBtn = panel.querySelector('#tooltipOnboardingEditDeleteStep');
+        if (deleteStepBtn) deleteStepBtn.disabled = steps.length <= 1;
       }
 
       function syncOnboardingStepPreview() {
@@ -4005,6 +4051,17 @@ return {
         currentStepIndex++;
         renderStepView();
       });
+
+      var deleteStepBtn = panel.querySelector('#tooltipOnboardingEditDeleteStep');
+      if (deleteStepBtn) {
+        deleteStepBtn.addEventListener('click', function () {
+          if (steps.length <= 1) return;
+          syncStepFromDom(currentStepIndex);
+          steps.splice(currentStepIndex, 1);
+          currentStepIndex = Math.max(0, currentStepIndex - 1);
+          renderStepView();
+        });
+      }
 
       var addStepBtn = panel.querySelector('#tooltipOnboardingEditAddStep');
       if (addStepBtn) {
