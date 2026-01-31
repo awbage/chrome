@@ -1419,6 +1419,24 @@ if (window.tooltipExtensionLoaded) {
         }
         .tooltip-onboarding-step-preview-content {
           padding: 16px 18px !important;
+          position: relative !important;
+          z-index: 0 !important;
+          background: #ffffff !important;
+        }
+        .tooltip-onboarding-step-preview[data-theme="dark"] .tooltip-onboarding-step-preview-content {
+          background: #1f2937 !important;
+        }
+        .tooltip-onboarding-step-preview-sep {
+          position: relative !important;
+          z-index: 0 !important;
+        }
+        .tooltip-onboarding-step-preview-footer {
+          position: relative !important;
+          z-index: 0 !important;
+          background: #ffffff !important;
+        }
+        .tooltip-onboarding-step-preview[data-theme="dark"] .tooltip-onboarding-step-preview-footer {
+          background: #1f2937 !important;
         }
         .tooltip-onboarding-step-preview-title {
           font-size: 18px !important;
@@ -3133,7 +3151,23 @@ if (window.tooltipExtensionLoaded) {
 
     var onboardingStepPreviewEl = null;
     var onboardingStepOverlayEl = null;
+    var onboardingPreviewTargetEl = null;
+    var onboardingOverlayListenersAttached = false;
+    function refreshOnboardingOverlayPosition() {
+      if (onboardingPreviewTargetEl && onboardingStepOverlayEl && onboardingStepOverlayEl.parentNode) {
+        ensureOnboardingStepOverlay(onboardingPreviewTargetEl);
+      }
+    }
     function removeOnboardingStepPreview() {
+      if (onboardingOverlayListenersAttached) {
+        window.removeEventListener('scroll', refreshOnboardingOverlayPosition, true);
+        window.removeEventListener('resize', refreshOnboardingOverlayPosition);
+        onboardingOverlayListenersAttached = false;
+      }
+      if (onboardingPreviewTargetEl) {
+        onboardingPreviewTargetEl.classList.remove('tooltip-preview-target');
+        onboardingPreviewTargetEl = null;
+      }
       if (onboardingStepOverlayEl && onboardingStepOverlayEl.parentNode) {
         onboardingStepOverlayEl.parentNode.removeChild(onboardingStepOverlayEl);
       }
@@ -3143,13 +3177,51 @@ if (window.tooltipExtensionLoaded) {
       }
       onboardingStepPreviewEl = null;
     }
-    function ensureOnboardingStepOverlay() {
-      if (onboardingStepOverlayEl) return onboardingStepOverlayEl;
-      var el = document.createElement('div');
-      el.className = 'tooltip-onboarding-step-overlay';
-      el.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:2147483645;pointer-events:auto;';
-      document.body.appendChild(el);
-      onboardingStepOverlayEl = el;
+    function setOnboardingPreviewTarget(element) {
+      if (onboardingPreviewTargetEl) {
+        onboardingPreviewTargetEl.classList.remove('tooltip-preview-target');
+      }
+      onboardingPreviewTargetEl = element || null;
+      if (onboardingPreviewTargetEl) {
+        onboardingPreviewTargetEl.classList.add('tooltip-preview-target');
+      }
+    }
+    function ensureOnboardingStepOverlay(targetElement) {
+      var el = onboardingStepOverlayEl;
+      if (!el || !el.parentNode) {
+        el = document.createElement('div');
+        el.className = 'tooltip-onboarding-step-overlay';
+        el.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483645;pointer-events:auto;';
+        document.body.appendChild(el);
+        onboardingStepOverlayEl = el;
+      }
+      el.innerHTML = '';
+      el.style.background = 'none';
+      if (targetElement) {
+        var r = targetElement.getBoundingClientRect();
+        var vw = document.documentElement.clientWidth;
+        var vh = window.innerHeight || document.documentElement.clientHeight;
+        var bg = 'rgba(0,0,0,0.5)';
+        var strips = [
+          { t: 0, l: 0, w: vw, h: r.top },
+          { t: r.top, l: 0, w: r.left, h: r.height },
+          { t: r.top, l: r.right, w: vw - r.right, h: r.height },
+          { t: r.bottom, l: 0, w: vw, h: vh - r.bottom }
+        ];
+        strips.forEach(function (s) {
+          if (s.h <= 0 || s.w <= 0) return;
+          var div = document.createElement('div');
+          div.style.cssText = 'position:fixed;left:' + s.l + 'px;top:' + s.t + 'px;width:' + s.w + 'px;height:' + s.h + 'px;background:' + bg + ';';
+          el.appendChild(div);
+        });
+        if (!onboardingOverlayListenersAttached) {
+          window.addEventListener('scroll', refreshOnboardingOverlayPosition, true);
+          window.addEventListener('resize', refreshOnboardingOverlayPosition);
+          onboardingOverlayListenersAttached = true;
+        }
+      } else {
+        el.style.background = 'rgba(0,0,0,0.5)';
+      }
       return el;
     }
     function ensureOnboardingStepPreviewElement() {
@@ -3193,7 +3265,7 @@ if (window.tooltipExtensionLoaded) {
       if (sn) sn.textContent = (stepNum || 1) + '/' + (totalSteps || 1);
     }
     function positionOnboardingStepPreview(targetElement, placement) {
-      if (!onboardingStepPreviewEl || !targetElement) return;
+      if (!onboardingStepPreviewEl || !targetElement) return null;
       var rect = targetElement.getBoundingClientRect();
       var scrollX = window.scrollX || window.pageXOffset || 0;
       var scrollY = window.scrollY || window.pageYOffset || 0;
@@ -3227,24 +3299,38 @@ if (window.tooltipExtensionLoaded) {
       onboardingStepPreviewEl.style.top = top + 'px';
       onboardingStepPreviewEl.style.visibility = 'visible';
 
+      var previewBottom = top + previewRect.height;
+      var previewTop = top;
+      var previewLeft = left;
+      var previewRight = left + previewRect.width;
+      var elTop = rect.top + scrollY;
+      var elBottom = rect.bottom + scrollY;
+      var elLeft = rect.left + scrollX;
+      var elRight = rect.right + scrollX;
+      var actualP = p;
+      if (previewBottom <= elTop) actualP = 'top';
+      else if (previewTop >= elBottom) actualP = 'bottom';
+      else if (previewRight <= elLeft) actualP = 'left';
+      else if (previewLeft >= elRight) actualP = 'right';
+
       var arrowEl = onboardingStepPreviewEl.querySelector('#onboardingStepPreviewArrow');
       if (arrowEl) {
         var halfSize = 5;
         arrowEl.style.zIndex = '-1';
         arrowEl.style.transform = 'rotate(45deg)';
-        if (p === 'bottom') {
+        if (actualP === 'bottom') {
           arrowEl.style.top = -halfSize + 'px';
           arrowEl.style.bottom = '';
           arrowEl.style.left = '50%';
           arrowEl.style.right = '';
           arrowEl.style.transform = 'translateX(-50%) rotate(45deg)';
-        } else if (p === 'left') {
+        } else if (actualP === 'left') {
           arrowEl.style.left = '';
           arrowEl.style.right = -halfSize + 'px';
           arrowEl.style.top = '50%';
           arrowEl.style.bottom = '';
           arrowEl.style.transform = 'translateY(-50%) rotate(45deg)';
-        } else if (p === 'right') {
+        } else if (actualP === 'right') {
           arrowEl.style.right = '';
           arrowEl.style.left = -halfSize + 'px';
           arrowEl.style.top = '50%';
@@ -3258,6 +3344,7 @@ if (window.tooltipExtensionLoaded) {
           arrowEl.style.transform = 'translateX(-50%) rotate(45deg)';
         }
       }
+      return actualP;
     }
 
     function openBannerCreatePanel(anchorEl) {
@@ -3657,13 +3744,19 @@ if (window.tooltipExtensionLoaded) {
         if (!s) return;
         var target = s._previewTarget;
         if (!target || !target.parentNode) return;
-        ensureOnboardingStepOverlay();
+        setOnboardingPreviewTarget(target);
+        ensureOnboardingStepOverlay(target);
         var title = (s.title || '').trim() || 'Title';
         var message = (s.message || '').trim() || 'Description text for this step.';
         var theme = (s.theme === 'light' ? 'light' : 'dark');
         var placement = s.placement || 'top';
         updateOnboardingStepPreview(title, message, theme, currentStepIndex + 1, steps.length);
-        positionOnboardingStepPreview(target, placement);
+        var actualP = positionOnboardingStepPreview(target, placement);
+        if (actualP && actualP !== (s.placement || 'top')) {
+          s.placement = actualP;
+          var plSelect = panel.querySelector('.tooltip-onboarding-step-placement');
+          if (plSelect) plSelect.value = actualP;
+        }
       }
 
       renderStepView();
@@ -3999,13 +4092,19 @@ return {
         if (!s) return;
         var target = s._previewTarget;
         if (!target || !target.parentNode) return;
-        ensureOnboardingStepOverlay();
+        setOnboardingPreviewTarget(target);
+        ensureOnboardingStepOverlay(target);
         var title = (s.title || '').trim() || 'Title';
         var message = (s.message || '').trim() || 'Description text for this step.';
         var theme = (s.theme === 'light' ? 'light' : 'dark');
         var placement = s.placement || 'top';
         updateOnboardingStepPreview(title, message, theme, currentStepIndex + 1, steps.length);
-        positionOnboardingStepPreview(target, placement);
+        var actualP = positionOnboardingStepPreview(target, placement);
+        if (actualP && actualP !== (s.placement || 'top')) {
+          s.placement = actualP;
+          var plSelect = panel.querySelector('.tooltip-onboarding-step-placement');
+          if (plSelect) plSelect.value = actualP;
+        }
       }
 
       function renderStepView() {
