@@ -6,6 +6,13 @@ if (window.tooltipExtensionLoaded) {
     
     let isSelecting = false;
     let currentHoveredElement = null;
+
+    // When set, element selection will call this with { selector, reliability, strategies }, element instead of opening inline editor (e.g. for onboarding step)
+    let selectionCallback = null;
+    // When set, called on ESC to restore UI (e.g. show onboarding panel and bottom panel again)
+    let selectionCancelCallback = null;
+    // Element user clicked (for onboarding preview positioning — use this first so preview shows at clicked element)
+    let lastClickedElementForPreview = null;
   
     // Inline editor (small window near clicked element)
     let inlineEditor = null;
@@ -26,10 +33,12 @@ if (window.tooltipExtensionLoaded) {
           if (!p || typeof p !== 'object') return p;
           var tooltips = Array.isArray(p.tooltips) ? p.tooltips : [];
           var banners = Array.isArray(p.banners) ? p.banners : [];
+          var flows = Array.isArray(p.flows) ? p.flows : [];
           // Preserve other fields (id/path/etc) while guaranteeing arrays exist
           var out = Object.assign({}, p);
           out.tooltips = tooltips;
           out.banners = banners;
+          out.flows = flows;
           return out;
         });
       }
@@ -46,7 +55,7 @@ if (window.tooltipExtensionLoaded) {
             placement: placements.indexOf(t.placement) >= 0 ? t.placement : 'top'
           };
         });
-        return [{ id: generateId(), path: '/', tooltips: list, banners: [] }];
+        return [{ id: generateId(), path: '/', tooltips: list, banners: [], flows: [] }];
       }
       return [];
     }
@@ -123,6 +132,8 @@ if (window.tooltipExtensionLoaded) {
   
     function stopElementSelection() {
       isSelecting = false;
+      selectionCallback = null;
+      selectionCancelCallback = null;
       document.body.style.cursor = '';
       
       // Remove highlight
@@ -168,6 +179,11 @@ if (window.tooltipExtensionLoaded) {
       console.log('Click intercepted in selection mode');
       
       let element = e.target;
+      // If click was on a text node or other non-element, use the containing element
+      if (!element || element.nodeType !== 1) {
+        element = (element && element.parentElement) || document.body;
+      }
+      if (element === document.body || element === document.documentElement) return;
       
       // Label has pointer-events: none, so clicks should pass through it
       // But just in case, if click somehow hit the label, find the actual element
@@ -207,6 +223,21 @@ if (window.tooltipExtensionLoaded) {
         element.classList.add('tooltip-highlight');
       }
       
+      // If selection was for onboarding step (or other callback), pass selector and stop
+      if (selectionCallback) {
+        var cb = selectionCallback;
+        selectionCallback = null;
+        selectionCancelCallback = null;
+        stopElementSelection();
+        if (bottomPanel) {
+          bottomPanel.style.display = 'flex';
+          bottomPanel.style.visibility = 'visible';
+        }
+        refreshPanelInitial();
+        cb({ selector: selectorInfo.selector, reliability: selectorInfo.reliability, strategies: selectorInfo.strategies || [] }, element);
+        return false;
+      }
+      
       // Stop selection (but keep highlight for context, we will manage it from inline editor)
       stopElementSelection();
       
@@ -238,17 +269,19 @@ if (window.tooltipExtensionLoaded) {
         e.stopPropagation();
         e.stopImmediatePropagation();
         
-        // Stop selection mode first
+        // Restore UI if we had hidden panels (e.g. onboarding Select element mode)
+        if (selectionCancelCallback) {
+          selectionCancelCallback();
+          selectionCancelCallback = null;
+        }
         stopElementSelection();
         
-        // Ensure panel is visible and show initial state
         if (bottomPanel) {
           bottomPanel.style.display = 'flex';
           bottomPanel.style.visibility = 'visible';
         }
         updatePanelToInitial();
         
-        // Notify popup
         chrome.runtime.sendMessage({ action: 'selectionCancelled' }).catch(err => {
           console.error('Error sending cancellation message:', err);
         });
@@ -802,9 +835,10 @@ if (window.tooltipExtensionLoaded) {
         function doRender(cfg) {
           var pages = normalizeConfig(cfg != null ? cfg : []);
           var matchingPage = findMatchingPage(pages, pathname);
-          var page = matchingPage || { path: pathname, tooltips: [], banners: [] };
+          var page = matchingPage || { path: pathname, tooltips: [], banners: [], flows: [] };
           var tooltips = (page && Array.isArray(page.tooltips)) ? page.tooltips : [];
           var banners = (page && Array.isArray(page.banners)) ? page.banners : [];
+          var flows = (page && Array.isArray(page.flows)) ? page.flows : [];
 
           // Render all array fields from config (tooltips, banners, and future arrays)
           var allCollections = [];
@@ -817,7 +851,7 @@ if (window.tooltipExtensionLoaded) {
           } catch (e) {}
 
           // Stable order: known first, then the rest
-          var preferred = ['tooltips', 'banners'];
+          var preferred = ['tooltips', 'banners', 'flows'];
           allCollections.sort(function (a, b) {
             var ia = preferred.indexOf(a.key);
             var ib = preferred.indexOf(b.key);
@@ -827,10 +861,10 @@ if (window.tooltipExtensionLoaded) {
             return ia - ib;
           });
 
-          var listHtml = allCollections.map(function (col) {
+          var listHtml = allCollections.filter(function (col) { return (col.items || []).length > 0; }).map(function (col) {
             var key = col.key;
             var items = col.items || [];
-            var label = key === 'tooltips' ? 'tooltip(s)' : (key === 'banners' ? 'banner(s)' : (key + '(s)'));
+            var label = key === 'tooltips' ? 'tooltip(s)' : (key === 'banners' ? 'banner(s)' : (key === 'flows' ? 'onboarding flow(s)' : (key + '(s)')));
             var sectionId = 'cfgSection_' + key;
             var listId = 'cfgList_' + key;
             var arrowId = 'cfgArrow_' + key;
@@ -873,6 +907,26 @@ if (window.tooltipExtensionLoaded) {
                       '<span class="tooltip-existing-placement">' + esc((b.theme || 'dark')) + '</span>' +
                       '<button type="button" class="tooltip-edit-btn" data-item-type="banners">Edit</button>' +
                       '<button type="button" class="tooltip-delete-btn" data-item-type="banners">Delete</button>' +
+                    '</div>' +
+                  '</div>'
+                );
+              }).join('');
+            } else if (key === 'flows') {
+              inner = items.map(function (f) {
+                var steps = Array.isArray(f.steps) ? f.steps : [];
+                var firstTitle = (steps[0] && (steps[0].title || '').trim()) ? (steps[0].title || '').slice(0, 40) : 'Onboarding flow';
+                if ((steps[0] && (steps[0].title || '').length > 40)) firstTitle += '\u2026';
+                var stepCount = steps.length + ' step(s)';
+                return (
+                  '<div class="tooltip-existing-item" data-item-type="flows" data-item-id="' + esc(f.id) + '">' +
+                    '<div class="tooltip-existing-main">' +
+                      '<span class="tooltip-existing-selector" title="' + esc(firstTitle) + '">' + esc(firstTitle) + '</span>' +
+                      '<span class="tooltip-existing-content">' + esc(stepCount) + '</span>' +
+                    '</div>' +
+                    '<div class="tooltip-existing-right">' +
+                      '<span class="tooltip-existing-placement">—</span>' +
+                      '<button type="button" class="tooltip-edit-btn" data-item-type="flows">Edit</button>' +
+                      '<button type="button" class="tooltip-delete-btn" data-item-type="flows">Delete</button>' +
                     '</div>' +
                   '</div>'
                 );
@@ -961,8 +1015,7 @@ if (window.tooltipExtensionLoaded) {
               } else if (action === 'banner') {
                 openBannerCreatePanel(addBtn || dropdownWrapper);
               } else if (action === 'onboarding') {
-                // TODO: Implement onboarding flow creation
-                console.log('Add Onboarding Flow clicked');
+                openOnboardingCreatePanel(addBtn || dropdownWrapper);
               }
             });
           });
@@ -995,6 +1048,14 @@ if (window.tooltipExtensionLoaded) {
                 openBannerEditPanel(b, tid, item);
                 return;
               }
+              if (itemType === 'flows') {
+                var f = flows.filter(function (x) { return String(x.id || '') === String(tid || ''); })[0];
+                if (!f) return;
+                body.querySelectorAll('.tooltip-existing-item').forEach(function (el) { el.classList.remove('tooltip-item-selected'); });
+                if (item) item.classList.add('tooltip-item-selected');
+                openOnboardingEditPanel(f, tid, item);
+                return;
+              }
               var t = tooltips.filter(function (x) { return String(x.id || '') === String(tid || ''); })[0];
               if (!t) return;
               
@@ -1024,6 +1085,21 @@ if (window.tooltipExtensionLoaded) {
                     var mp = findMatchingPage(pgs, pathname);
                     if (!mp || !Array.isArray(mp.banners)) return;
                     mp.banners = mp.banners.filter(function (x) { return String(x.id || '') !== String(tid || ''); });
+                    patchProjectConfig(proj.id, pgs).then(function () { refreshPanelInitial(); }).catch(function () { refreshPanelInitial(); });
+                  }).catch(function () { refreshPanelInitial(); });
+                });
+                return;
+              }
+              if (itemType === 'flows') {
+                if (!tid || !confirm('Delete this onboarding flow?')) return;
+                chrome.storage.local.get(['project'], function (r2) {
+                  var proj = r2 && r2.project;
+                  if (!proj) return;
+                  fetchProjectConfig(proj.id).then(function (c) {
+                    var pgs = normalizeConfig(c != null ? c : []);
+                    var mp = findMatchingPage(pgs, pathname);
+                    if (!mp || !Array.isArray(mp.flows)) return;
+                    mp.flows = mp.flows.filter(function (x) { return String(x.id || '') !== String(tid || ''); });
                     patchProjectConfig(proj.id, pgs).then(function () { refreshPanelInitial(); }).catch(function () { refreshPanelInitial(); });
                   }).catch(function () { refreshPanelInitial(); });
                 });
@@ -1228,7 +1304,7 @@ if (window.tooltipExtensionLoaded) {
           border-radius: 8px !important;
         }
         #tooltip-bottom-panel .tooltip-panel-hint {
-          color: #475569 !important;
+          color: #ffffff !important;
           font-size: 13px !important;
           margin: 0 !important;
         }
@@ -1308,6 +1384,105 @@ if (window.tooltipExtensionLoaded) {
           background: #111827 !important;
           color: #ffffff !important;
           box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18) !important;
+        }
+        .tooltip-onboarding-step-preview {
+          position: absolute !important;
+          z-index: 2147483647 !important;
+          width: 320px !important;
+          max-width: calc(100vw - 24px) !important;
+          background: #ffffff !important;
+          border-radius: 12px !important;
+          box-shadow: 0 24px 60px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(0, 0, 0, 0.06) !important;
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+          overflow: visible !important;
+          pointer-events: none !important;
+          display: none !important;
+        }
+        .tooltip-onboarding-step-preview.active {
+          display: block !important;
+        }
+        .tooltip-onboarding-step-preview-arrow {
+          position: absolute !important;
+          width: 10px !important;
+          height: 10px !important;
+          background: #ffffff !important;
+          box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06) !important;
+          border-radius: 0 !important;
+        }
+        .tooltip-onboarding-step-preview[data-theme="dark"] .tooltip-onboarding-step-preview-arrow {
+          background: #1f2937 !important;
+          box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
+        }
+        .tooltip-onboarding-step-preview[data-theme="dark"] {
+          background: #1f2937 !important;
+          box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
+        }
+        .tooltip-onboarding-step-preview-content {
+          padding: 16px 18px !important;
+        }
+        .tooltip-onboarding-step-preview-title {
+          font-size: 18px !important;
+          font-weight: 700 !important;
+          color: #111827 !important;
+          margin-bottom: 8px !important;
+          line-height: 1.3 !important;
+        }
+        .tooltip-onboarding-step-preview[data-theme="dark"] .tooltip-onboarding-step-preview-title {
+          color: #f9fafb !important;
+        }
+        .tooltip-onboarding-step-preview-message {
+          font-size: 14px !important;
+          line-height: 1.5 !important;
+          color: #374151 !important;
+        }
+        .tooltip-onboarding-step-preview[data-theme="dark"] .tooltip-onboarding-step-preview-message {
+          color: #e5e7eb !important;
+        }
+        .tooltip-onboarding-step-preview-sep {
+          height: 1px !important;
+          background: #e5e7f0 !important;
+        }
+        .tooltip-onboarding-step-preview[data-theme="dark"] .tooltip-onboarding-step-preview-sep {
+          background: rgba(255, 255, 255, 0.12) !important;
+        }
+        .tooltip-onboarding-step-preview-footer {
+          display: flex !important;
+          align-items: center !important;
+          justify-content: space-between !important;
+          padding: 12px 18px !important;
+        }
+        .tooltip-onboarding-step-preview-stepnum {
+          font-size: 13px !important;
+          color: #9ca3af !important;
+        }
+        .tooltip-onboarding-step-preview[data-theme="dark"] .tooltip-onboarding-step-preview-stepnum {
+          color: #9ca3af !important;
+        }
+        .tooltip-onboarding-step-preview-nav {
+          display: flex !important;
+          align-items: center !important;
+          gap: 12px !important;
+        }
+        .tooltip-onboarding-step-preview-prev {
+          font-size: 13px !important;
+          color: #6b7280 !important;
+        }
+        .tooltip-onboarding-step-preview[data-theme="dark"] .tooltip-onboarding-step-preview-prev {
+          color: #9ca3af !important;
+        }
+        .tooltip-onboarding-step-preview-next {
+          padding: 8px 16px !important;
+          font-size: 13px !important;
+          font-weight: 600 !important;
+          background: #111827 !important;
+          color: #ffffff !important;
+          border: none !important;
+          border-radius: 8px !important;
+          cursor: default !important;
+        }
+        .tooltip-onboarding-step-preview[data-theme="dark"] .tooltip-onboarding-step-preview-next {
+          background: #f9fafb !important;
+          color: #111827 !important;
         }
         #tooltip-bottom-panel .tooltip-form-group {
           margin-bottom: 16px !important;
@@ -1903,6 +2078,163 @@ if (window.tooltipExtensionLoaded) {
         .tooltip-edit-btn-cancel:hover {
           background: rgba(243, 244, 246, 0.9) !important;
         }
+        .tooltip-onboarding-panel {
+          max-height: 85vh !important;
+          overflow-y: auto !important;
+        }
+        .tooltip-onboarding-steps {
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 14px !important;
+          max-height: 50vh !important;
+          overflow-y: auto !important;
+        }
+        .tooltip-onboarding-step {
+          padding: 10px 0 !important;
+          border-bottom: 1px solid #e2e8f0 !important;
+        }
+        .tooltip-onboarding-step:last-child {
+          border-bottom: none !important;
+        }
+        .tooltip-onboarding-step-header {
+          margin-bottom: 4px !important;
+        }
+        .tooltip-onboarding-step-num {
+          font-size: 12px !important;
+          font-weight: 700 !important;
+          color: #667eea !important;
+        }
+        .tooltip-onboarding-element-row {
+          display: flex !important;
+          align-items: center !important;
+          gap: 8px !important;
+          flex-wrap: wrap !important;
+        }
+        .tooltip-onboarding-selector-wrap {
+          display: block !important;
+          margin-top: 6px !important;
+          min-height: 1.2em !important;
+        }
+        .tooltip-onboarding-selector-line {
+          font-size: 11px !important;
+          font-family: monospace !important;
+          color: #64748b !important;
+          white-space: nowrap !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+          max-width: 100% !important;
+        }
+        .tooltip-onboarding-strategies-list {
+          margin-top: 6px !important;
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 4px !important;
+        }
+        .tooltip-onboarding-strategy-row {
+          display: block !important;
+          width: 100% !important;
+          text-align: left !important;
+          font-size: 11px !important;
+          font-family: monospace !important;
+          padding: 6px 8px !important;
+          border-radius: 6px !important;
+          border: 1px solid rgba(0, 0, 0, 0.1) !important;
+          background: rgba(0, 0, 0, 0.04) !important;
+          cursor: pointer !important;
+          color: #475569 !important;
+        }
+        .tooltip-onboarding-strategy-row:hover {
+          background: rgba(99, 102, 241, 0.08) !important;
+          border-color: rgba(99, 102, 241, 0.3) !important;
+        }
+        .tooltip-onboarding-strategy-row.tooltip-onboarding-strategy-selected {
+          background: rgba(99, 102, 241, 0.12) !important;
+          border-color: #667eea !important;
+        }
+        .tooltip-onboarding-strategy-sel {
+          white-space: nowrap !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+          display: inline-block !important;
+          max-width: 100% !important;
+        }
+        .tooltip-onboarding-strategy-rel {
+          display: block !important;
+          font-size: 10px !important;
+          color: #94a3b8 !important;
+          margin-top: 2px !important;
+        }
+        .tooltip-edit-btn-pick {
+          padding: 6px 12px !important;
+          border-radius: 8px !important;
+          font-size: 12px !important;
+          font-weight: 500 !important;
+          background: #667eea !important;
+          color: white !important;
+          border: none !important;
+          cursor: pointer !important;
+          white-space: nowrap !important;
+        }
+        .tooltip-edit-btn-pick:hover {
+          background: #5a67d8 !important;
+        }
+        .tooltip-onboarding-selector-label {
+          display: block !important;
+          font-size: 12px !important;
+          font-weight: 500 !important;
+          color: #64748b !important;
+          margin-top: 6px !important;
+          margin-bottom: 4px !important;
+        }
+        .tooltip-onboarding-selector-display {
+          font-size: 11px !important;
+          font-family: monospace !important;
+          color: #64748b !important;
+          word-break: break-all !important;
+          flex: 1 !important;
+          min-width: 0 !important;
+        }
+        .tooltip-edit-btn-secondary {
+          padding: 7px 14px !important;
+          border-radius: 999px !important;
+          font-size: 13px !important;
+          font-weight: 500 !important;
+          background: transparent !important;
+          color: #4b5563 !important;
+          border: 1px solid #d1d5db !important;
+          cursor: pointer !important;
+          width: 100% !important;
+        }
+        .tooltip-edit-btn-secondary:hover {
+          background: rgba(243, 244, 246, 0.9) !important;
+        }
+        .tooltip-onboarding-nav {
+          display: flex !important;
+          align-items: center !important;
+          justify-content: space-between !important;
+          gap: 8px !important;
+          margin-top: 10px !important;
+        }
+        .tooltip-onboarding-nav-prev-next {
+          margin-top: 6px !important;
+        }
+        .tooltip-edit-btn-nav {
+          padding: 6px 12px !important;
+          border-radius: 8px !important;
+          font-size: 12px !important;
+          font-weight: 500 !important;
+          background: transparent !important;
+          color: #4b5563 !important;
+          border: 1px solid #d1d5db !important;
+          cursor: pointer !important;
+        }
+        .tooltip-edit-btn-nav:hover:not(:disabled) {
+          background: rgba(243, 244, 246, 0.9) !important;
+        }
+        .tooltip-edit-btn-nav:disabled {
+          opacity: 0.5 !important;
+          cursor: not-allowed !important;
+        }
       `;
       document.head.appendChild(style);
 
@@ -2399,7 +2731,7 @@ if (window.tooltipExtensionLoaded) {
               let pages = normalizeConfig(cfg != null ? cfg : []);
               let mp = findMatchingPage(pages, pathname);
               if (!mp) {
-                const newPage = { id: generateId(), path: pathname, tooltips: [], banners: [] };
+                const newPage = { id: generateId(), path: pathname, tooltips: [], banners: [], flows: [] };
                 pages = pages.concat([newPage]);
                 mp = newPage;
               }
@@ -2708,6 +3040,20 @@ if (window.tooltipExtensionLoaded) {
       }
     }
 
+    // ESC closes Add banner / Edit banner / onboarding panel when open, and removes onboarding preview + overlay
+    function handleBannerEsc(e) {
+      if (e.key !== 'Escape' && e.keyCode !== 27) return;
+      var floating = document.querySelector('.tooltip-edit-floating-panel');
+      if (!floating || !floating.parentNode) return;
+      e.preventDefault();
+      e.stopPropagation();
+      removeOnboardingStepPreview();
+      closeEditSidebar();
+      removeBannerPreview();
+    }
+    document.addEventListener('keydown', handleBannerEsc, { capture: true, passive: false });
+    window.addEventListener('keydown', handleBannerEsc, { capture: true, passive: false });
+
     // ----------------------------
     // Banner creation (no selector / placement)
     // ----------------------------
@@ -2750,6 +3096,135 @@ if (window.tooltipExtensionLoaded) {
       if (m) m.textContent = (message && message.trim()) ? message.trim() : 'This is a preview of your banner message.';
     }
 
+    var onboardingStepPreviewEl = null;
+    var onboardingStepOverlayEl = null;
+    function removeOnboardingStepPreview() {
+      if (onboardingStepOverlayEl && onboardingStepOverlayEl.parentNode) {
+        onboardingStepOverlayEl.parentNode.removeChild(onboardingStepOverlayEl);
+      }
+      onboardingStepOverlayEl = null;
+      if (onboardingStepPreviewEl && onboardingStepPreviewEl.parentNode) {
+        onboardingStepPreviewEl.parentNode.removeChild(onboardingStepPreviewEl);
+      }
+      onboardingStepPreviewEl = null;
+    }
+    function ensureOnboardingStepOverlay() {
+      if (onboardingStepOverlayEl) return onboardingStepOverlayEl;
+      var el = document.createElement('div');
+      el.className = 'tooltip-onboarding-step-overlay';
+      el.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:2147483645;pointer-events:auto;';
+      document.body.appendChild(el);
+      onboardingStepOverlayEl = el;
+      return el;
+    }
+    function ensureOnboardingStepPreviewElement() {
+      if (onboardingStepPreviewEl) return onboardingStepPreviewEl;
+      var el = document.createElement('div');
+      el.className = 'tooltip-onboarding-step-preview active';
+      el.setAttribute('data-theme', 'light');
+      el.style.cssText = 'position:absolute;z-index:2147483647;pointer-events:none;display:none;overflow:visible;';
+      el.innerHTML =
+        '<div class="tooltip-onboarding-step-preview-arrow" id="onboardingStepPreviewArrow"></div>' +
+        '<div class="tooltip-onboarding-step-preview-content">' +
+          '<div class="tooltip-onboarding-step-preview-title" id="onboardingStepPreviewTitle">Title</div>' +
+          '<div class="tooltip-onboarding-step-preview-message" id="onboardingStepPreviewMessage">Description text.</div>' +
+        '</div>' +
+        '<div class="tooltip-onboarding-step-preview-sep"></div>' +
+        '<div class="tooltip-onboarding-step-preview-footer">' +
+          '<span class="tooltip-onboarding-step-preview-stepnum" id="onboardingStepPreviewStepnum">1/5</span>' +
+          '<div class="tooltip-onboarding-step-preview-nav">' +
+            '<span class="tooltip-onboarding-step-preview-prev">Previous</span>' +
+            '<button type="button" class="tooltip-onboarding-step-preview-next" id="onboardingStepPreviewNext">Next</button>' +
+          '</div>' +
+        '</div>';
+      document.body.appendChild(el);
+      onboardingStepPreviewEl = el;
+      return el;
+    }
+    function updateOnboardingStepPreview(title, message, theme, stepNum, totalSteps) {
+      var el = ensureOnboardingStepPreviewElement();
+      theme = theme === 'light' ? 'light' : 'dark';
+      el.setAttribute('data-theme', theme);
+      el.classList.add('active');
+      el.style.setProperty('display', 'block', 'important');
+      el.style.setProperty('visibility', 'hidden', 'important');
+      el.style.setProperty('position', 'absolute', 'important');
+      el.style.setProperty('z-index', '2147483647', 'important');
+      var t = el.querySelector('#onboardingStepPreviewTitle');
+      var m = el.querySelector('#onboardingStepPreviewMessage');
+      var sn = el.querySelector('#onboardingStepPreviewStepnum');
+      if (t) t.textContent = (title && title.trim()) ? title.trim() : 'Title';
+      if (m) m.textContent = (message && message.trim()) ? message.trim() : 'Description text.';
+      if (sn) sn.textContent = (stepNum || 1) + '/' + (totalSteps || 1);
+    }
+    function positionOnboardingStepPreview(targetElement, placement) {
+      if (!onboardingStepPreviewEl || !targetElement) return;
+      var rect = targetElement.getBoundingClientRect();
+      var scrollX = window.scrollX || window.pageXOffset || 0;
+      var scrollY = window.scrollY || window.pageYOffset || 0;
+      onboardingStepPreviewEl.style.visibility = 'hidden';
+      onboardingStepPreviewEl.style.display = 'block';
+      var previewRect = onboardingStepPreviewEl.getBoundingClientRect();
+      var vw = document.documentElement.clientWidth;
+      var vh = window.innerHeight || document.documentElement.clientHeight;
+      var offset = 8;
+      var p = placement || 'top';
+      var top = 0, left = 0;
+      if (p === 'bottom') {
+        top = rect.bottom + offset + scrollY;
+        left = rect.left + scrollX + (rect.width - previewRect.width) / 2;
+      } else if (p === 'left') {
+        top = rect.top + scrollY + (rect.height - previewRect.height) / 2;
+        left = rect.left + scrollX - previewRect.width - offset;
+      } else if (p === 'right') {
+        top = rect.top + scrollY + (rect.height - previewRect.height) / 2;
+        left = rect.right + scrollX + offset;
+      } else {
+        top = rect.top + scrollY - previewRect.height - offset;
+        left = rect.left + scrollX + (rect.width - previewRect.width) / 2;
+      }
+      var pad = 4;
+      if (left < scrollX + pad) left = scrollX + pad;
+      if (left + previewRect.width > scrollX + vw - pad) left = scrollX + vw - pad - previewRect.width;
+      if (top < scrollY + pad) top = rect.bottom + offset + scrollY;
+      if (top + previewRect.height > scrollY + vh - pad) top = scrollY + vh - pad - previewRect.height;
+      onboardingStepPreviewEl.style.left = left + 'px';
+      onboardingStepPreviewEl.style.top = top + 'px';
+      onboardingStepPreviewEl.style.visibility = 'visible';
+
+      var arrowEl = onboardingStepPreviewEl.querySelector('#onboardingStepPreviewArrow');
+      if (arrowEl) {
+        var halfSize = 5;
+        arrowEl.style.zIndex = '-1';
+        arrowEl.style.transform = 'rotate(45deg)';
+        if (p === 'bottom') {
+          arrowEl.style.top = -halfSize + 'px';
+          arrowEl.style.bottom = '';
+          arrowEl.style.left = '50%';
+          arrowEl.style.right = '';
+          arrowEl.style.transform = 'translateX(-50%) rotate(45deg)';
+        } else if (p === 'left') {
+          arrowEl.style.left = '';
+          arrowEl.style.right = -halfSize + 'px';
+          arrowEl.style.top = '50%';
+          arrowEl.style.bottom = '';
+          arrowEl.style.transform = 'translateY(-50%) rotate(45deg)';
+        } else if (p === 'right') {
+          arrowEl.style.right = '';
+          arrowEl.style.left = -halfSize + 'px';
+          arrowEl.style.top = '50%';
+          arrowEl.style.bottom = '';
+          arrowEl.style.transform = 'translateY(-50%) rotate(45deg)';
+        } else {
+          arrowEl.style.bottom = -halfSize + 'px';
+          arrowEl.style.top = '';
+          arrowEl.style.left = '50%';
+          arrowEl.style.right = '';
+          arrowEl.style.transform = 'translateX(-50%) rotate(45deg)';
+        }
+      }
+    }
+
     function openBannerCreatePanel(anchorEl) {
       // Reuse same floating panel styling; close any existing tooltip editor first
       closeEditSidebar();
@@ -2790,25 +3265,21 @@ if (window.tooltipExtensionLoaded) {
 
       document.body.appendChild(panel);
 
-      // Position near anchor (button/dropdown), similar to edit sidebar placement but simpler
-      var anchor = anchorEl || (bottomPanel && bottomPanel.querySelector('#tooltipPanelBody')) || bottomPanel;
+      // Position above + Add button (like onboarding panel)
+      var anchor = anchorEl || (bottomPanel && bottomPanel.querySelector('#tooltipPanelAddBtn')) || (bottomPanel && bottomPanel.querySelector('#tooltipPanelBody')) || bottomPanel;
       if (anchor) {
         var rect = anchor.getBoundingClientRect();
         var panelRect = panel.getBoundingClientRect();
         var gap = 16;
         var baseLeft = rect.left;
         var baseTop = rect.top - panelRect.height - gap;
-
         var viewportWidth = document.documentElement.clientWidth;
         var viewportHeight = window.innerHeight || document.documentElement.clientHeight;
-        if (baseLeft + panelRect.width > viewportWidth - gap) {
-          baseLeft = viewportWidth - gap - panelRect.width;
-        }
+        if (baseLeft + panelRect.width > viewportWidth - gap) baseLeft = viewportWidth - gap - panelRect.width;
         if (baseLeft < gap) baseLeft = gap;
         if (baseTop < gap) baseTop = rect.bottom + gap;
         var maxTop = viewportHeight - gap - panelRect.height;
         if (baseTop > maxTop) baseTop = maxTop;
-
         panel.style.left = baseLeft + 'px';
         panel.style.top = baseTop + 'px';
       }
@@ -2870,7 +3341,7 @@ if (window.tooltipExtensionLoaded) {
               var pages = normalizeConfig(cfg != null ? cfg : []);
               var mp = findMatchingPage(pages, pathname);
               if (!mp) {
-                var newPage = { id: generateId(), path: pathname, tooltips: [], banners: [] };
+                var newPage = { id: generateId(), path: pathname, tooltips: [], banners: [], flows: [] };
                 pages = pages.concat([newPage]);
                 mp = newPage;
               }
@@ -2904,6 +3375,701 @@ if (window.tooltipExtensionLoaded) {
       setTimeout(function () {
         if (titleInput) titleInput.focus();
       }, 80);
+    }
+
+    function openOnboardingCreatePanel(anchorEl) {
+      closeEditSidebar();
+      removeBannerPreview();
+      removeOnboardingStepPreview();
+
+      var esc = function (s) { return ('' + (s == null ? '' : s)).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+      var steps = [{ title: '', message: '', theme: 'light', selector: '', reliability: '', placement: 'top', strategies: [] }];
+      var currentStepIndex = 0;
+      var placements = [{ v: 'top', l: 'Top' }, { v: 'right', l: 'Right' }, { v: 'bottom', l: 'Bottom' }, { v: 'left', l: 'Left' }];
+      var MAX_SEL_LEN = 52;
+
+      function stepBlockHtml(stepIndex) {
+        var stepNum = stepIndex + 1;
+        var s = steps[stepIndex];
+        var sel = (s && s.selector) ? s.selector : '';
+        var selShort = sel.length > MAX_SEL_LEN ? sel.slice(0, MAX_SEL_LEN) + '\u2026' : sel;
+        var strategies = (s && Array.isArray(s.strategies)) ? s.strategies : [];
+        var pl = (s && s.placement) ? s.placement : 'top';
+        var placementOpts = placements.map(function (p) {
+          return '<option value="' + p.v + '"' + (pl === p.v ? ' selected' : '') + '>' + p.l + '</option>';
+        }).join('');
+        var selectorLine = 'Selector: ' + (sel ? esc(selShort) : '');
+        var strategiesHtml = '';
+        if (strategies.length > 1) {
+          strategiesHtml = '<div class="tooltip-onboarding-strategies-list" data-step="' + stepIndex + '">';
+          for (var i = 0; i < strategies.length; i++) {
+            var st = strategies[i];
+            var stSel = (st.selector || '');
+            var stShort = stSel.length > MAX_SEL_LEN ? stSel.slice(0, MAX_SEL_LEN) + '\u2026' : stSel;
+            var isSelected = (st.selector === sel);
+            strategiesHtml += '<button type="button" class="tooltip-onboarding-strategy-row' + (isSelected ? ' tooltip-onboarding-strategy-selected' : '') + '" data-step="' + stepIndex + '" data-strategy-index="' + i + '" title="' + esc(stSel) + '">' +
+              '<span class="tooltip-onboarding-strategy-sel">' + esc(stShort) + '</span> ' +
+              '<span class="tooltip-onboarding-strategy-rel">' + esc(st.reliability || '') + '</span>' +
+              '</button>';
+          }
+          strategiesHtml += '</div>';
+        }
+        return (
+          '<div class="tooltip-onboarding-step" data-step-index="' + stepIndex + '">' +
+            '<div class="tooltip-edit-form-group tooltip-onboarding-step-header">' +
+              '<span class="tooltip-onboarding-step-num">Step ' + stepNum + '</span>' +
+            '</div>' +
+            '<div class="tooltip-edit-form-group">' +
+              '<label>Title</label>' +
+              '<input type="text" class="tooltip-onboarding-step-title" placeholder="e.g. Welcome" data-step="' + stepIndex + '">' +
+            '</div>' +
+            '<div class="tooltip-edit-form-group">' +
+              '<label>Message</label>' +
+              '<textarea class="tooltip-onboarding-step-message" placeholder="Short message for this step" data-step="' + stepIndex + '"></textarea>' +
+            '</div>' +
+            '<div class="tooltip-edit-form-group">' +
+              '<label>Theme</label>' +
+              '<div class="tooltip-theme-selector">' +
+                '<span class="tooltip-theme-label">Dark</span>' +
+                '<label class="tooltip-theme-toggle">' +
+                  '<input type="checkbox" class="tooltip-onboarding-step-theme" data-step="' + stepIndex + '">' +
+                  '<span class="tooltip-theme-toggle-slider"></span>' +
+                '</label>' +
+                '<span class="tooltip-theme-label">Light</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tooltip-edit-form-group">' +
+              '<label>Placement</label>' +
+              '<select class="tooltip-onboarding-step-placement" data-step="' + stepIndex + '">' + placementOpts + '</select>' +
+            '</div>' +
+            '<div class="tooltip-edit-form-group">' +
+              '<label>Target element (optional)</label>' +
+              '<button type="button" class="tooltip-edit-btn-pick" data-step="' + stepIndex + '">🎯 Select element</button>' +
+              '<div class="tooltip-onboarding-selector-wrap" data-step="' + stepIndex + '">' +
+                '<div class="tooltip-onboarding-selector-line" title="' + esc(sel) + '">' + selectorLine + '</div>' +
+                strategiesHtml +
+              '</div>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+
+      var panel = document.createElement('div');
+      panel.className = 'tooltip-edit-floating-panel tooltip-onboarding-panel';
+      panel.innerHTML =
+        '<div class="tooltip-edit-floating-header">' +
+          '<span>Add onboarding flow</span>' +
+          '<button type="button" class="tooltip-edit-floating-close" id="tooltipOnboardingClose">×</button>' +
+        '</div>' +
+        '<div class="tooltip-onboarding-steps" id="tooltipOnboardingSteps"></div>' +
+        '<div class="tooltip-onboarding-nav">' +
+          '<button type="button" class="tooltip-edit-btn-secondary" id="tooltipOnboardingAddStep">+ Add step</button>' +
+        '</div>' +
+        '<div class="tooltip-onboarding-nav tooltip-onboarding-nav-prev-next">' +
+          '<button type="button" class="tooltip-edit-btn-nav" id="tooltipOnboardingPrev">Previous</button>' +
+          '<button type="button" class="tooltip-edit-btn-nav" id="tooltipOnboardingNext">Next</button>' +
+        '</div>' +
+        '<div class="tooltip-edit-form-actions">' +
+          '<button type="button" class="tooltip-edit-btn-cancel" id="tooltipOnboardingCancel">Cancel</button>' +
+          '<button type="button" class="tooltip-edit-btn-save" id="tooltipOnboardingSave">💾 Save</button>' +
+        '</div>';
+
+      document.body.appendChild(panel);
+
+      var stepsContainer = panel.querySelector('#tooltipOnboardingSteps');
+      var prevBtn = panel.querySelector('#tooltipOnboardingPrev');
+      var nextBtn = panel.querySelector('#tooltipOnboardingNext');
+
+      function positionPanelAboveAnchor() {
+        var anchor = anchorEl || (bottomPanel && bottomPanel.querySelector('#tooltipPanelAddBtn')) || (bottomPanel && bottomPanel.querySelector('#tooltipPanelBody')) || bottomPanel;
+        if (!anchor) return;
+        var rect = anchor.getBoundingClientRect();
+        var panelRect = panel.getBoundingClientRect();
+        var gap = 16;
+        var baseLeft = rect.left;
+        var baseTop = rect.top - panelRect.height - gap;
+        var viewportWidth = document.documentElement.clientWidth;
+        var viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+        if (baseLeft + panelRect.width > viewportWidth - gap) baseLeft = viewportWidth - gap - panelRect.width;
+        if (baseLeft < gap) baseLeft = gap;
+        if (baseTop < gap) baseTop = rect.bottom + gap;
+        var maxTop = viewportHeight - gap - panelRect.height;
+        if (baseTop > maxTop) baseTop = maxTop;
+        panel.style.left = baseLeft + 'px';
+        panel.style.top = baseTop + 'px';
+      }
+
+      function syncStepFromDom(stepIndex) {
+        var stepEl = panel.querySelector('.tooltip-onboarding-step[data-step-index="' + stepIndex + '"]');
+        if (!stepEl || !steps[stepIndex]) return;
+        var t = stepEl.querySelector('.tooltip-onboarding-step-title');
+        var m = stepEl.querySelector('.tooltip-onboarding-step-message');
+        var th = stepEl.querySelector('.tooltip-onboarding-step-theme');
+        var pl = stepEl.querySelector('.tooltip-onboarding-step-placement');
+        if (t) steps[stepIndex].title = t.value || '';
+        if (m) steps[stepIndex].message = m.value || '';
+        if (th) steps[stepIndex].theme = th.checked ? 'light' : 'dark';
+        if (pl) steps[stepIndex].placement = (pl.value || 'top');
+      }
+
+      function updateSelectorDisplay(stepIndex, data) {
+        if (stepIndex < 0 || stepIndex >= steps.length) return;
+        var selector = (data && data.selector !== undefined) ? data.selector : '';
+        var reliability = (data && data.reliability !== undefined) ? data.reliability : '';
+        var strategies = (data && Array.isArray(data.strategies)) ? data.strategies : [];
+        steps[stepIndex].selector = selector || '';
+        steps[stepIndex].reliability = reliability || '';
+        steps[stepIndex].strategies = strategies.length ? strategies : (steps[stepIndex].strategies || []);
+        renderStepView();
+      }
+
+      function bringPanelToFront() {
+        if (panel && panel.parentNode) {
+          panel.style.zIndex = '2147483647';
+          panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
+
+      function bindPickHandlers() {
+        panel.querySelectorAll('.tooltip-edit-btn-pick').forEach(function (btn) {
+          if (btn._onboardingPickBound) return;
+          btn._onboardingPickBound = true;
+          btn.addEventListener('click', function () {
+            var stepIndex = parseInt(btn.getAttribute('data-step'), 10);
+            if (isNaN(stepIndex) || stepIndex < 0 || stepIndex >= steps.length) return;
+            syncStepFromDom(stepIndex);
+            if (panel && panel.parentNode) panel.style.setProperty('display', 'none', 'important');
+            if (bottomPanel) {
+              bottomPanel.style.setProperty('display', 'none', 'important');
+              bottomPanel.style.setProperty('visibility', 'hidden', 'important');
+            }
+            selectionCancelCallback = function () {
+              if (panel && panel.parentNode) panel.style.removeProperty('display');
+              if (bottomPanel) {
+                bottomPanel.style.removeProperty('display');
+                bottomPanel.style.removeProperty('visibility');
+              }
+              refreshPanelInitial();
+            };
+            selectionCallback = function (data, clickedElement) {
+              steps[stepIndex]._previewTarget = clickedElement || null;
+              updateSelectorDisplay(stepIndex, data);
+              if (panel && panel.parentNode) panel.style.removeProperty('display');
+              if (bottomPanel) {
+                bottomPanel.style.removeProperty('display');
+                bottomPanel.style.removeProperty('visibility');
+              }
+              refreshPanelInitial();
+              bringPanelToFront();
+              syncOnboardingStepPreview();
+            };
+            startElementSelection();
+          });
+        });
+      }
+
+      function bindStrategyRowHandlers() {
+        panel.querySelectorAll('.tooltip-onboarding-strategy-row').forEach(function (btn) {
+          if (btn._strategyBound) return;
+          btn._strategyBound = true;
+          btn.addEventListener('click', function () {
+            var stepIndex = parseInt(btn.getAttribute('data-step'), 10);
+            var idx = parseInt(btn.getAttribute('data-strategy-index'), 10);
+            if (isNaN(stepIndex) || stepIndex < 0 || stepIndex >= steps.length || !steps[stepIndex].strategies || !steps[stepIndex].strategies[idx]) return;
+            var st = steps[stepIndex].strategies[idx];
+            steps[stepIndex].selector = st.selector || '';
+            steps[stepIndex].reliability = st.reliability || '';
+            renderStepView();
+            syncOnboardingStepPreview();
+          });
+        });
+      }
+
+      function updatePrevNext() {
+        if (prevBtn) prevBtn.disabled = currentStepIndex <= 0;
+        if (nextBtn) nextBtn.disabled = currentStepIndex >= steps.length - 1;
+      }
+
+      function renderStepView() {
+        syncStepFromDom(currentStepIndex);
+        stepsContainer.innerHTML = stepBlockHtml(currentStepIndex);
+        var stepEl = stepsContainer.querySelector('.tooltip-onboarding-step');
+        if (stepEl) {
+          var t = stepEl.querySelector('.tooltip-onboarding-step-title');
+          var m = stepEl.querySelector('.tooltip-onboarding-step-message');
+          var th = stepEl.querySelector('.tooltip-onboarding-step-theme');
+          var pl = stepEl.querySelector('.tooltip-onboarding-step-placement');
+          var s = steps[currentStepIndex];
+          if (t && s) t.value = s.title || '';
+          if (m && s) m.value = s.message || '';
+          if (th && s) th.checked = s.theme === 'light';
+          if (pl && s) pl.value = s.placement || 'top';
+        }
+        bindPickHandlers();
+        bindStrategyRowHandlers();
+        updatePrevNext();
+        syncOnboardingStepPreview();
+        var syncPreview = function () { syncStepFromDom(currentStepIndex); syncOnboardingStepPreview(); };
+        if (t) t.addEventListener('input', syncPreview);
+        if (m) m.addEventListener('input', syncPreview);
+        if (th) th.addEventListener('change', syncPreview);
+        if (pl) pl.addEventListener('change', syncPreview);
+      }
+
+      function syncOnboardingStepPreview() {
+        removeOnboardingStepPreview();
+        var s = steps[currentStepIndex];
+        if (!s) return;
+        var target = s._previewTarget;
+        if (!target || !target.parentNode) return;
+        ensureOnboardingStepOverlay();
+        var title = (s.title || '').trim() || 'Title';
+        var message = (s.message || '').trim() || 'Description text for this step.';
+        var theme = (s.theme === 'light' ? 'light' : 'dark');
+        var placement = s.placement || 'top';
+        updateOnboardingStepPreview(title, message, theme, currentStepIndex + 1, steps.length);
+        positionOnboardingStepPreview(target, placement);
+      }
+
+      renderStepView();
+      positionPanelAboveAnchor();
+      requestAnimationFrame(function () { panel.classList.add('active'); });
+
+      if (prevBtn) prevBtn.addEventListener('click', function () {
+        if (currentStepIndex <= 0) return;
+        syncStepFromDom(currentStepIndex);
+        currentStepIndex--;
+        renderStepView();
+      });
+      if (nextBtn) nextBtn.addEventListener('click', function () {
+        if (currentStepIndex >= steps.length - 1) return;
+        syncStepFromDom(currentStepIndex);
+        currentStepIndex++;
+        renderStepView();
+      });
+
+      var addStepBtn = panel.querySelector('#tooltipOnboardingAddStep');
+      if (addStepBtn) {
+        addStepBtn.addEventListener('click', function () {
+          syncStepFromDom(currentStepIndex);
+          steps.push({ title: '', message: '', theme: 'light', selector: '', reliability: '', placement: 'top', strategies: [] });
+          currentStepIndex = steps.length - 1;
+          renderStepView();
+        });
+      }
+
+      var cleanup = function () {
+        removeOnboardingStepPreview();
+        closeEditSidebar();
+      };
+
+      var closeBtn = panel.querySelector('#tooltipOnboardingClose');
+      var cancelBtn = panel.querySelector('#tooltipOnboardingCancel');
+      if (closeBtn) closeBtn.addEventListener('click', cleanup);
+      if (cancelBtn) cancelBtn.addEventListener('click', cleanup);
+
+      var saveBtn = panel.querySelector('#tooltipOnboardingSave');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', function () {
+          syncStepFromDom(currentStepIndex);
+          var hasAny = steps.some(function (s) { return (s.title && s.title.trim()) || (s.message && s.message.trim()); });
+          if (!hasAny) {
+            alert('Add at least one step with title or message.');
+            return;
+          }
+          chrome.storage.local.get(['project'], function (r) {
+            var project = r && r.project;
+            if (!project || !project.id) {
+              alert('Not logged in. Please log in via the extension popup.');
+              return;
+            }
+            var pathname = window.location.pathname || '/';
+            fetchProjectConfig(project.id).then(function (cfg) {
+              var pages = normalizeConfig(cfg != null ? cfg : []);
+              var mp = findMatchingPage(pages, pathname);
+              if (!mp) {
+                var newPage = { id: generateId(), path: pathname, tooltips: [], banners: [], flows: [] };
+                pages = pages.concat([newPage]);
+                mp = newPage;
+              }
+              if (!Array.isArray(mp.flows)) mp.flows = [];
+              var flowSteps = steps.map(function (s, i) {
+                return {
+                  order: i + 1,
+                  title: (s.title || '').trim(),
+                  message: (s.message || '').trim(),
+                  theme: (s.theme === 'light' ? 'light' : 'dark'),
+                  placement: (s.placement || 'top'),
+                  selector: (s.selector || '').trim() || undefined,
+                  reliability: s.reliability || undefined
+                };
+              });
+              var newFlow = { id: generateId(), steps: flowSteps };
+              mp.flows = (mp.flows || []).concat([newFlow]);
+              patchProjectConfig(project.id, pages).then(function () {
+                saveBtn.textContent = '✅ Saved!';
+                setTimeout(function () {
+                  cleanup();
+                  refreshPanelInitial();
+                }, 800);
+              }).catch(function () {
+                alert('Failed to save. Try again.');
+              });
+            }).catch(function () {
+              alert('Failed to load config. Try again.');
+            });
+          });
+        });
+      }
+    }
+
+    function openOnboardingEditPanel(flow, flowId, anchorEl) {
+      closeEditSidebar();
+      removeBannerPreview();
+      removeOnboardingStepPreview();
+      flow = flow || {};
+      var esc = function (s) { return ('' + (s == null ? '' : s)).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+      var steps = (Array.isArray(flow.steps) ? flow.steps : []).map(function (s) {
+return {
+        title: s.title || '',
+        message: s.message || '',
+        theme: (s.theme === 'light' ? 'light' : 'dark'),
+        selector: s.selector || '',
+        reliability: s.reliability || '',
+        placement: s.placement || 'top',
+        strategies: s.strategies || []
+      };
+    });
+    if (steps.length === 0) steps = [{ title: '', message: '', theme: 'light', selector: '', reliability: '', placement: 'top', strategies: [] }];
+    var currentStepIndex = 0;
+    var placements = [{ v: 'top', l: 'Top' }, { v: 'right', l: 'Right' }, { v: 'bottom', l: 'Bottom' }, { v: 'left', l: 'Left' }];
+    var MAX_SEL_LEN = 52;
+
+    function stepBlockHtml(stepIndex) {
+      var stepNum = stepIndex + 1;
+      var s = steps[stepIndex];
+      var sel = (s && s.selector) ? s.selector : '';
+      var selShort = sel.length > MAX_SEL_LEN ? sel.slice(0, MAX_SEL_LEN) + '\u2026' : sel;
+      var strategies = (s && Array.isArray(s.strategies)) ? s.strategies : [];
+      var pl = (s && s.placement) ? s.placement : 'top';
+      var placementOpts = placements.map(function (p) {
+        return '<option value="' + p.v + '"' + (pl === p.v ? ' selected' : '') + '>' + p.l + '</option>';
+      }).join('');
+      var selectorLine = 'Selector: ' + (sel ? esc(selShort) : '');
+      var strategiesHtml = '';
+      if (strategies.length > 1) {
+        strategiesHtml = '<div class="tooltip-onboarding-strategies-list" data-step="' + stepIndex + '">';
+        for (var i = 0; i < strategies.length; i++) {
+          var st = strategies[i];
+          var stSel = (st.selector || '');
+          var stShort = stSel.length > MAX_SEL_LEN ? stSel.slice(0, MAX_SEL_LEN) + '\u2026' : stSel;
+          var isSelected = (st.selector === sel);
+          strategiesHtml += '<button type="button" class="tooltip-onboarding-strategy-row' + (isSelected ? ' tooltip-onboarding-strategy-selected' : '') + '" data-step="' + stepIndex + '" data-strategy-index="' + i + '" title="' + esc(stSel) + '">' +
+            '<span class="tooltip-onboarding-strategy-sel">' + esc(stShort) + '</span> ' +
+            '<span class="tooltip-onboarding-strategy-rel">' + esc(st.reliability || '') + '</span>' +
+            '</button>';
+        }
+        strategiesHtml += '</div>';
+      }
+      return (
+        '<div class="tooltip-onboarding-step" data-step-index="' + stepIndex + '">' +
+          '<div class="tooltip-edit-form-group tooltip-onboarding-step-header">' +
+            '<span class="tooltip-onboarding-step-num">Step ' + stepNum + '</span>' +
+          '</div>' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Title</label>' +
+            '<input type="text" class="tooltip-onboarding-step-title" placeholder="e.g. Welcome" data-step="' + stepIndex + '">' +
+          '</div>' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Message</label>' +
+            '<textarea class="tooltip-onboarding-step-message" placeholder="Short message for this step" data-step="' + stepIndex + '"></textarea>' +
+          '</div>' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Theme</label>' +
+            '<div class="tooltip-theme-selector">' +
+              '<span class="tooltip-theme-label">Dark</span>' +
+              '<label class="tooltip-theme-toggle">' +
+                '<input type="checkbox" class="tooltip-onboarding-step-theme" data-step="' + stepIndex + '">' +
+                '<span class="tooltip-theme-toggle-slider"></span>' +
+              '</label>' +
+              '<span class="tooltip-theme-label">Light</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Placement</label>' +
+            '<select class="tooltip-onboarding-step-placement" data-step="' + stepIndex + '">' + placementOpts + '</select>' +
+          '</div>' +
+          '<div class="tooltip-edit-form-group">' +
+            '<label>Target element (optional)</label>' +
+            '<button type="button" class="tooltip-edit-btn-pick" data-step="' + stepIndex + '">🎯 Select element</button>' +
+            '<div class="tooltip-onboarding-selector-wrap" data-step="' + stepIndex + '">' +
+              '<div class="tooltip-onboarding-selector-line" title="' + esc(sel) + '">' + selectorLine + '</div>' +
+              strategiesHtml +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    var panel = document.createElement('div');
+    panel.className = 'tooltip-edit-floating-panel tooltip-onboarding-panel';
+    panel.innerHTML =
+      '<div class="tooltip-edit-floating-header">' +
+        '<span>Edit onboarding flow</span>' +
+          '<button type="button" class="tooltip-edit-floating-close" id="tooltipOnboardingEditClose">×</button>' +
+        '</div>' +
+        '<div class="tooltip-onboarding-steps" id="tooltipOnboardingEditSteps"></div>' +
+        '<div class="tooltip-onboarding-nav">' +
+          '<button type="button" class="tooltip-edit-btn-secondary" id="tooltipOnboardingEditAddStep">+ Add step</button>' +
+        '</div>' +
+        '<div class="tooltip-onboarding-nav tooltip-onboarding-nav-prev-next">' +
+          '<button type="button" class="tooltip-edit-btn-nav" id="tooltipOnboardingEditPrev">Previous</button>' +
+          '<button type="button" class="tooltip-edit-btn-nav" id="tooltipOnboardingEditNext">Next</button>' +
+        '</div>' +
+        '<div class="tooltip-edit-form-actions">' +
+          '<button type="button" class="tooltip-edit-btn-cancel" id="tooltipOnboardingEditCancel">Cancel</button>' +
+          '<button type="button" class="tooltip-edit-btn-save" id="tooltipOnboardingEditSave">💾 Save</button>' +
+        '</div>';
+
+      document.body.appendChild(panel);
+
+      var stepsContainer = panel.querySelector('#tooltipOnboardingEditSteps');
+      var prevBtn = panel.querySelector('#tooltipOnboardingEditPrev');
+      var nextBtn = panel.querySelector('#tooltipOnboardingEditNext');
+
+      function positionPanelAboveAnchor() {
+        var anchor = anchorEl || (bottomPanel && bottomPanel.querySelector('#tooltipPanelAddBtn')) || (bottomPanel && bottomPanel.querySelector('#tooltipPanelBody')) || bottomPanel;
+        if (!anchor) return;
+        var rect = anchor.getBoundingClientRect();
+        var panelRect = panel.getBoundingClientRect();
+        var gap = 16;
+        var baseLeft = rect.left;
+        var baseTop = rect.top - panelRect.height - gap;
+        var viewportWidth = document.documentElement.clientWidth;
+        var viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+        if (baseLeft + panelRect.width > viewportWidth - gap) baseLeft = viewportWidth - gap - panelRect.width;
+        if (baseLeft < gap) baseLeft = gap;
+        if (baseTop < gap) baseTop = rect.bottom + gap;
+        var maxTop = viewportHeight - gap - panelRect.height;
+        if (baseTop > maxTop) baseTop = maxTop;
+        panel.style.left = baseLeft + 'px';
+        panel.style.top = baseTop + 'px';
+      }
+
+      function syncStepFromDom(stepIndex) {
+        var stepEl = panel.querySelector('.tooltip-onboarding-step[data-step-index="' + stepIndex + '"]');
+        if (!stepEl || !steps[stepIndex]) return;
+        var t = stepEl.querySelector('.tooltip-onboarding-step-title');
+        var m = stepEl.querySelector('.tooltip-onboarding-step-message');
+        var th = stepEl.querySelector('.tooltip-onboarding-step-theme');
+        var pl = stepEl.querySelector('.tooltip-onboarding-step-placement');
+        if (t) steps[stepIndex].title = t.value || '';
+        if (m) steps[stepIndex].message = m.value || '';
+        if (th) steps[stepIndex].theme = th.checked ? 'light' : 'dark';
+        if (pl) steps[stepIndex].placement = (pl.value || 'top');
+      }
+
+      function updateSelectorDisplay(stepIndex, data) {
+        if (stepIndex < 0 || stepIndex >= steps.length) return;
+        var selector = (data && data.selector !== undefined) ? data.selector : '';
+        var reliability = (data && data.reliability !== undefined) ? data.reliability : '';
+        var strategies = (data && Array.isArray(data.strategies)) ? data.strategies : [];
+        steps[stepIndex].selector = selector || '';
+        steps[stepIndex].reliability = reliability || '';
+        steps[stepIndex].strategies = strategies.length ? strategies : (steps[stepIndex].strategies || []);
+        renderStepView();
+      }
+
+      function bringPanelToFront() {
+        if (panel && panel.parentNode) {
+          panel.style.zIndex = '2147483647';
+          panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
+
+      function bindPickHandlers() {
+        panel.querySelectorAll('.tooltip-edit-btn-pick').forEach(function (btn) {
+          if (btn._onboardingPickBound) return;
+          btn._onboardingPickBound = true;
+          btn.addEventListener('click', function () {
+            var stepIndex = parseInt(btn.getAttribute('data-step'), 10);
+            if (isNaN(stepIndex) || stepIndex < 0 || stepIndex >= steps.length) return;
+            syncStepFromDom(stepIndex);
+            if (panel && panel.parentNode) panel.style.setProperty('display', 'none', 'important');
+            if (bottomPanel) {
+              bottomPanel.style.setProperty('display', 'none', 'important');
+              bottomPanel.style.setProperty('visibility', 'hidden', 'important');
+            }
+            selectionCancelCallback = function () {
+              if (panel && panel.parentNode) panel.style.removeProperty('display');
+              if (bottomPanel) {
+                bottomPanel.style.removeProperty('display');
+                bottomPanel.style.removeProperty('visibility');
+              }
+              refreshPanelInitial();
+            };
+            selectionCallback = function (data, clickedElement) {
+              steps[stepIndex]._previewTarget = clickedElement || null;
+              updateSelectorDisplay(stepIndex, data);
+              if (panel && panel.parentNode) panel.style.removeProperty('display');
+              if (bottomPanel) {
+                bottomPanel.style.removeProperty('display');
+                bottomPanel.style.removeProperty('visibility');
+              }
+              refreshPanelInitial();
+              bringPanelToFront();
+              syncOnboardingStepPreview();
+            };
+            startElementSelection();
+          });
+        });
+      }
+
+      function bindStrategyRowHandlers() {
+        panel.querySelectorAll('.tooltip-onboarding-strategy-row').forEach(function (btn) {
+          if (btn._strategyBound) return;
+          btn._strategyBound = true;
+          btn.addEventListener('click', function () {
+            var stepIndex = parseInt(btn.getAttribute('data-step'), 10);
+            var idx = parseInt(btn.getAttribute('data-strategy-index'), 10);
+            if (isNaN(stepIndex) || stepIndex < 0 || stepIndex >= steps.length || !steps[stepIndex].strategies || !steps[stepIndex].strategies[idx]) return;
+            var st = steps[stepIndex].strategies[idx];
+            steps[stepIndex].selector = st.selector || '';
+            steps[stepIndex].reliability = st.reliability || '';
+            renderStepView();
+            syncOnboardingStepPreview();
+          });
+        });
+      }
+
+      function updatePrevNext() {
+        if (prevBtn) prevBtn.disabled = currentStepIndex <= 0;
+        if (nextBtn) nextBtn.disabled = currentStepIndex >= steps.length - 1;
+      }
+
+      function syncOnboardingStepPreview() {
+        removeOnboardingStepPreview();
+        var s = steps[currentStepIndex];
+        if (!s) return;
+        var target = s._previewTarget;
+        if (!target || !target.parentNode) return;
+        ensureOnboardingStepOverlay();
+        var title = (s.title || '').trim() || 'Title';
+        var message = (s.message || '').trim() || 'Description text for this step.';
+        var theme = (s.theme === 'light' ? 'light' : 'dark');
+        var placement = s.placement || 'top';
+        updateOnboardingStepPreview(title, message, theme, currentStepIndex + 1, steps.length);
+        positionOnboardingStepPreview(target, placement);
+      }
+
+      function renderStepView() {
+        syncStepFromDom(currentStepIndex);
+        stepsContainer.innerHTML = stepBlockHtml(currentStepIndex);
+        var stepEl = stepsContainer.querySelector('.tooltip-onboarding-step');
+        var t, m, th, pl;
+        if (stepEl) {
+          t = stepEl.querySelector('.tooltip-onboarding-step-title');
+          m = stepEl.querySelector('.tooltip-onboarding-step-message');
+          th = stepEl.querySelector('.tooltip-onboarding-step-theme');
+          pl = stepEl.querySelector('.tooltip-onboarding-step-placement');
+          var s = steps[currentStepIndex];
+          if (t && s) t.value = s.title || '';
+          if (m && s) m.value = s.message || '';
+          if (th && s) th.checked = s.theme === 'light';
+          if (pl && s) pl.value = s.placement || 'top';
+        }
+        bindPickHandlers();
+        bindStrategyRowHandlers();
+        updatePrevNext();
+        syncOnboardingStepPreview();
+        var syncPreview = function () { syncStepFromDom(currentStepIndex); syncOnboardingStepPreview(); };
+        if (t) t.addEventListener('input', syncPreview);
+        if (m) m.addEventListener('input', syncPreview);
+        if (th) th.addEventListener('change', syncPreview);
+        if (pl) pl.addEventListener('change', syncPreview);
+      }
+
+      renderStepView();
+      positionPanelAboveAnchor();
+      requestAnimationFrame(function () { panel.classList.add('active'); });
+
+      if (prevBtn) prevBtn.addEventListener('click', function () {
+        if (currentStepIndex <= 0) return;
+        syncStepFromDom(currentStepIndex);
+        currentStepIndex--;
+        renderStepView();
+      });
+      if (nextBtn) nextBtn.addEventListener('click', function () {
+        if (currentStepIndex >= steps.length - 1) return;
+        syncStepFromDom(currentStepIndex);
+        currentStepIndex++;
+        renderStepView();
+      });
+
+      var addStepBtn = panel.querySelector('#tooltipOnboardingEditAddStep');
+      if (addStepBtn) {
+        addStepBtn.addEventListener('click', function () {
+          syncStepFromDom(currentStepIndex);
+          steps.push({ title: '', message: '', theme: 'light', selector: '', reliability: '', placement: 'top', strategies: [] });
+          currentStepIndex = steps.length - 1;
+          renderStepView();
+        });
+      }
+
+      var cleanup = function () { removeOnboardingStepPreview(); closeEditSidebar(); };
+      var closeBtn = panel.querySelector('#tooltipOnboardingEditClose');
+      var cancelBtn = panel.querySelector('#tooltipOnboardingEditCancel');
+      if (closeBtn) closeBtn.addEventListener('click', cleanup);
+      if (cancelBtn) cancelBtn.addEventListener('click', cleanup);
+
+      var saveBtn = panel.querySelector('#tooltipOnboardingEditSave');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', function () {
+          syncStepFromDom(currentStepIndex);
+          var hasAny = steps.some(function (s) { return (s.title && s.title.trim()) || (s.message && s.message.trim()); });
+          if (!hasAny) {
+            alert('Add at least one step with title or message.');
+            return;
+          }
+          chrome.storage.local.get(['project'], function (r) {
+            var project = r && r.project;
+            if (!project || !project.id) {
+              alert('Not logged in. Please log in via the extension popup.');
+              return;
+            }
+            var pathname = window.location.pathname || '/';
+            fetchProjectConfig(project.id).then(function (cfg) {
+              var pages = normalizeConfig(cfg != null ? cfg : []);
+              var mp = findMatchingPage(pages, pathname);
+              if (!mp) return;
+              if (!Array.isArray(mp.flows)) mp.flows = [];
+              var flowSteps = steps.map(function (s, i) {
+                return {
+                  order: i + 1,
+                  title: (s.title || '').trim(),
+                  message: (s.message || '').trim(),
+                  theme: (s.theme === 'light' ? 'light' : 'dark'),
+                  placement: (s.placement || 'top'),
+                  selector: (s.selector || '').trim() || undefined,
+                  reliability: s.reliability || undefined
+                };
+              });
+              var idx = mp.flows.findIndex(function (x) { return String(x.id || '') === String(flowId || ''); });
+              if (idx >= 0) {
+                mp.flows = mp.flows.slice();
+                mp.flows[idx] = Object.assign({}, mp.flows[idx], { steps: flowSteps });
+              }
+              patchProjectConfig(project.id, pages).then(function () {
+                saveBtn.textContent = '✅ Saved!';
+                setTimeout(function () {
+                  cleanup();
+                  refreshPanelInitial();
+                }, 800);
+              }).catch(function () { alert('Failed to save. Try again.'); });
+            }).catch(function () { alert('Failed to load config. Try again.'); });
+          });
+        });
+      }
     }
 
     function openBannerEditPanel(banner, bannerId, anchorEl) {
