@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "iClarus",
   "version": "1.3.7",
-  "description": "Tooltips, announcements & onboarding flows on any website",
+  "description": "Tooltips, announcements & onboarding tours on any website",
   "permissions": [
     "activeTab",
     "storage",
