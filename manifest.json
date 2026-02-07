@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Tooltip Manager",
-  "version": "1.0.0",
-  "description": "Interactive tooltips for any website",
+  "name": "iClarus",
+  "version": "1.3.7",
+  "description": "Tooltips, announcements & onboarding flows on any website",
   "permissions": [
     "activeTab",
     "storage",
