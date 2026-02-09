@@ -77,6 +77,10 @@ chrome.storage.local.get(['selectionMode', 'activeTabId', 'selectedElementData',
     infoText.textContent = 'Press ESC to cancel';
     
     try {
+      await chrome.scripting.insertCSS({
+        target: { tabId: result.activeTabId },
+        files: ['content.css']
+      });
       await chrome.scripting.executeScript({
         target: { tabId: result.activeTabId },
         files: ['content.js']
@@ -118,6 +122,10 @@ loginBtn.addEventListener('click', async () => {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (tab && tab.id != null) {
+      await chrome.scripting.insertCSS({
+        target: { tabId: tab.id },
+        files: ['content.css']
+      });
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         files: ['content.js']
@@ -161,8 +169,12 @@ btn.addEventListener('click', async () => {
   // Get active tab
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
-  // Inject content script if not present
+  // Inject CSS and content script if not present
   try {
+    await chrome.scripting.insertCSS({
+      target: { tabId: tab.id },
+      files: ['content.css']
+    });
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files: ['content.js']
